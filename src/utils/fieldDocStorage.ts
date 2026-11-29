@@ -250,7 +250,7 @@ async function writeReportAndSlotsToFirestore(
       reportId: clamped.id,
       ownerUid: preservedOwnerUid,
       visibility: clamped.visibility,
-      slotIndex: slot.slotIndex,
+      slotIndex: idx,
       img: slot.img,
       desc: slot.desc,
       updatedAt: serverTimestamp(),

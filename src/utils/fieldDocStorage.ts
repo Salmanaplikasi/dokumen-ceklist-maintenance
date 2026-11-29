@@ -424,6 +424,17 @@ export async function syncLocalArchiveToCloud(
 export async function loadReportWithSlots(
   report: FieldDocReport
 ): Promise<FieldDocReport> {
+  if (report.slots && report.slots.some((s) => Boolean(s.img || s.desc.trim()))) {
+    return report;
+  }
+
+  if (report.id) {
+    const memMatch = currentCloudReports.find((r) => String(r.id) === String(report.id));
+    if (memMatch && memMatch.slots && memMatch.slots.some((s) => Boolean(s.img || s.desc.trim()))) {
+      return memMatch;
+    }
+  }
+
   if (!db || !report.id) {
     return report;
   }
@@ -434,15 +445,26 @@ export async function loadReportWithSlots(
       collection(db, REPORTS_COLLECTION, report.id, 'slots')
     );
     if (snap.empty) {
+      const memMatch = currentCloudReports.find((r) => String(r.id) === String(report.id));
+      if (memMatch && memMatch.slots?.length) return memMatch;
       return report;
     }
 
     const fetchedSlots = snap.docs
-      .map((d) => d.data() as { slotIndex?: number; img?: string; desc?: string })
-      .sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0))
+      .map((d) => {
+        const data = d.data() as { slotIndex?: number; img?: string; desc?: string };
+        const idNum = parseInt(d.id.replace(/\D/g, ''), 10);
+        const slotIndex = typeof data.slotIndex === 'number' ? data.slotIndex : (isNaN(idNum) ? 0 : idNum);
+        return {
+          slotIndex,
+          img: typeof data.img === 'string' ? data.img : '',
+          desc: typeof data.desc === 'string' ? data.desc : '',
+        };
+      })
+      .sort((a, b) => a.slotIndex - b.slotIndex)
       .map((d): FieldDocSlot => ({
-        img: typeof d.img === 'string' ? d.img : '',
-        desc: typeof d.desc === 'string' ? d.desc : '',
+        img: d.img,
+        desc: d.desc,
       }));
 
     const hydrated: FieldDocReport = {
@@ -453,6 +475,8 @@ export async function loadReportWithSlots(
 
     return hydrated;
   } catch (error) {
+    const memMatch = currentCloudReports.find((r) => String(r.id) === String(report.id));
+    if (memMatch && memMatch.slots?.length) return memMatch;
     handleFirestoreError(error, OperationType.LIST, slotsPath);
     return report;
   }

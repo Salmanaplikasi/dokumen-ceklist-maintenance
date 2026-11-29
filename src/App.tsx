@@ -835,9 +835,30 @@ export default function App() {
     });
   }, [fieldDocReport, resetFieldDocNow]);
 
+  const getLiveReportWithSyncedDescriptions = useCallback((): FieldDocReport => {
+    const current = { ...fieldDocReport };
+    if (typeof document !== 'undefined') {
+      const textareas = document.querySelectorAll('textarea[aria-label^="Photo description"]');
+      if (textareas.length > 0 && current.slots && current.slots.length > 0) {
+        const nextSlots = [...current.slots];
+        textareas.forEach((ta, idx) => {
+          if (idx < nextSlots.length && ta instanceof HTMLTextAreaElement) {
+            nextSlots[idx] = {
+              ...nextSlots[idx],
+              desc: ta.value,
+            };
+          }
+        });
+        current.slots = nextSlots;
+      }
+    }
+    return current;
+  }, [fieldDocReport]);
+
   const handleSaveFieldDocArchive = useCallback(async () => {
     if (busyFieldDocExport) return;
-    if (!fieldDocReport.title.trim()) {
+    const liveReport = getLiveReportWithSyncedDescriptions();
+    if (!liveReport.title.trim()) {
       showToast('Please enter a job title first.', true);
       document.getElementById('fdoc-job-title')?.focus();
       return;
@@ -846,12 +867,12 @@ export default function App() {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
-    if (!fieldDocReport.id && !activeDraftIdRef.current) {
+    if (!liveReport.id && !activeDraftIdRef.current) {
       activeDraftIdRef.current = generateFieldDocId();
     }
-    const reportToSave: FieldDocReport = fieldDocReport.id
-      ? fieldDocReport
-      : { ...fieldDocReport, id: activeDraftIdRef.current };
+    const reportToSave: FieldDocReport = liveReport.id
+      ? liveReport
+      : { ...liveReport, id: activeDraftIdRef.current };
 
     setBusyFieldDocExport(true);
     try {
@@ -874,12 +895,13 @@ export default function App() {
     } finally {
       setBusyFieldDocExport(false);
     }
-  }, [busyFieldDocExport, fieldDocReport, showToast]);
+  }, [busyFieldDocExport, getLiveReportWithSyncedDescriptions, showToast]);
 
   const handleExportFieldDoc = useCallback(
     async (kind: 'docx' | 'pdf' | 'xlsx') => {
       if (busyFieldDocExport) return;
-      if (!fieldDocReport.title.trim()) {
+      const liveReport = getLiveReportWithSyncedDescriptions();
+      if (!liveReport.title.trim()) {
         showToast('Please enter a job title first.', true);
         document.getElementById('fdoc-job-title')?.focus();
         return;
@@ -888,12 +910,12 @@ export default function App() {
         window.clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
       }
-      if (!fieldDocReport.id && !activeDraftIdRef.current) {
+      if (!liveReport.id && !activeDraftIdRef.current) {
         activeDraftIdRef.current = generateFieldDocId();
       }
-      const reportToSave: FieldDocReport = fieldDocReport.id
-        ? fieldDocReport
-        : { ...fieldDocReport, id: activeDraftIdRef.current };
+      const reportToSave: FieldDocReport = liveReport.id
+        ? liveReport
+        : { ...liveReport, id: activeDraftIdRef.current };
 
       setBusyFieldDocExport(true);
       try {
@@ -919,7 +941,7 @@ export default function App() {
         setBusyFieldDocExport(false);
       }
     },
-    [busyFieldDocExport, fieldDocReport, showToast]
+    [busyFieldDocExport, getLiveReportWithSyncedDescriptions, showToast]
   );
 
   const handleEditArchivedReport = useCallback(
@@ -938,9 +960,15 @@ export default function App() {
         setFieldDocReport({
           ...cloned,
           org: cloned.org || DEFAULT_FIELDDOC_ORG,
-          wmLoc: cloned.wmLoc || readLocalPref(FDOC_KEYS.wmLoc, DEFAULT_FIELDDOC_LOC),
-          wmGps: cloned.wmGps || getInitialGpsString(),
-          wmOn: cloned.wmOn === undefined ? true : cloned.wmOn,
+          site: cloned.site || '',
+          title: cloned.title || '',
+          date: cloned.date || todayEnglishDate(),
+          wmLoc: cloned.wmLoc || '',
+          wmGps: cloned.wmGps || '',
+          wmOn: cloned.wmOn === undefined ? true : Boolean(cloned.wmOn),
+          author: cloned.author || '',
+          email: cloned.email || '',
+          slots: cloned.slots && cloned.slots.length > 0 ? cloned.slots : [createBlankSlot()],
         });
         setActiveModule('fielddoc');
         window.scrollTo({ top: 0, behavior: 'smooth' });

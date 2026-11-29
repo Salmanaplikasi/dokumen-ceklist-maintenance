@@ -616,14 +616,13 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
   stopOnlineFirebaseSync();
   activeCallbacks = callbacks;
 
-  // Immediately render existing local Arsip Tim so nothing is ever lost or hidden
-  callbacks.onReportsMerged(getSanitizedLocalReports());
+  callbacks.onReportsMerged([...currentCloudReports]);
 
   const firestore = db;
   if (!firestore) {
     callbacks.onStatusChange({
       mode: 'local',
-      label: 'Local Storage',
+      label: 'Cloud Database Unavailable',
     });
     return;
   }
@@ -636,20 +635,9 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
       if (user && user.emailVerified && navigator.onLine) {
         try {
           await upsertUserPrivateProfile(user);
-        } catch {
-          // Optional profile sync never blocks shared team archive
-        }
+        } catch {}
       }
     });
-  }
-
-  if (!navigator.onLine) {
-    callbacks.onStatusChange({
-      mode: 'disconnected',
-      label: 'Offline (Local Backup Saved)',
-    });
-    callbacks.onReportsMerged(getSanitizedLocalReports());
-    return;
   }
 
   const teamQuery = query(
@@ -657,84 +645,16 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
     where('visibility', '==', 'team')
   );
 
-  let firstSnapshotHandled = false;
-
   activeSnapshotUnsub = onSnapshot(
     teamQuery,
     async (snapshot) => {
-      const localBeforeMerge = getSanitizedLocalReports();
-      const localById = new Map(localBeforeMerge.map((r) => [String(r.id), r]));
-      const cloudIds = new Set<string>();
-      const activeOpenId = callbacks.getActiveOpenReportId?.() ?? null;
-      const toHydrate: Array<{ report: FieldDocReport; notifyOpenEditor: boolean }> = [];
-
-      const explicitRemovedIds = new Set<string>();
-      const remoteDeletedMap = new Map<string, string>();
-
-      for (const change of snapshot.docChanges()) {
-        if (change.type === 'removed') {
-          const removedId = String(change.doc.id);
-          explicitRemovedIds.add(removedId);
-          if (selfDeletedIds.has(removedId)) {
-            selfDeletedIds.delete(removedId);
-          } else {
-            const rawTitle = change.doc.data()?.title;
-            const fallbackTitle = localById.get(removedId)?.title;
-            remoteDeletedMap.set(
-              removedId,
-              typeof rawTitle === 'string' && rawTitle.trim()
-                ? rawTitle
-                : fallbackTitle || 'Untitled Report'
-            );
-          }
-        }
-      }
-
       const cloudList: FieldDocReport[] = snapshot.docs.map((docSnap) => {
         const data = docSnap.data() as Record<string, unknown>;
         const id = String(data.id || docSnap.id);
-        cloudIds.add(id);
-
-        const cachedLocal = localById.get(id);
-        const mapped = mapCloudDocSnapToReport(id, data, cachedLocal);
-        const isEchoFromSelf = selfSavedTimestamps.get(id) === mapped.updated;
-        const isCloudNewerThanLocal =
-          !cachedLocal || (mapped.updated || 0) > (cachedLocal.updated || 0);
-        const isOpenInEditor = activeOpenId === id;
-
-        if (!isEchoFromSelf && isCloudNewerThanLocal && (cachedLocal || isOpenInEditor)) {
-          toHydrate.push({
-            report: mapped,
-            notifyOpenEditor: isOpenInEditor,
-          });
-        }
-
-        return mapped;
+        return mapCloudDocSnapToReport(id, data);
       });
-
-      const authoritativeServerSync = !snapshot.metadata.fromCache;
-      if (authoritativeServerSync) {
-        for (const prevLocal of localBeforeMerge) {
-          const lid = String(prevLocal.id || '');
-          if (
-            lid &&
-            prevLocal.syncStatus === 'synced' &&
-            !cloudIds.has(lid) &&
-            !selfDeletedIds.has(lid) &&
-            !remoteDeletedMap.has(lid)
-          ) {
-            remoteDeletedMap.set(lid, prevLocal.title || 'Untitled Report');
-          }
-        }
-      }
 
       currentCloudReports = cloudList;
-      const merged = mergeLocalAndCloudReports(localBeforeMerge, cloudList, {
-        pruneDeletedSynced: authoritativeServerSync || explicitRemovedIds.size > 0,
-        deletedIds: explicitRemovedIds,
-      });
-      persistLocalReportsSafely(merged);
-
       const user = getCurrentAuthUser();
       const actorUid = resolveActorUid(user);
       callbacks.onStatusChange({
@@ -744,37 +664,17 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
         userEmail: user?.email || undefined,
         uid: actorUid,
       });
-      callbacks.onReportsMerged(merged);
-
-      if (remoteDeletedMap.size > 0) {
-        callbacks.onRemoteReportDeleted?.(
-          Array.from(remoteDeletedMap.entries()).map(([id, title]) => ({ id, title }))
-        );
-      }
-
-      if (toHydrate.length > 0) {
-        void hydrateStaleReportsInBackground(toHydrate, callbacks);
-      }
-
-      if (!firstSnapshotHandled && authoritativeServerSync) {
-        firstSnapshotHandled = true;
-        const { uploadedCount } = await syncLocalArchiveToCloud(cloudIds);
-        if (uploadedCount > 0) {
-          callbacks.onLocalMigrated?.(uploadedCount);
-        }
-      }
+      callbacks.onReportsMerged([...currentCloudReports]);
     },
     (error) => {
       callbacks.onStatusChange({
         mode: 'disconnected',
-        label: 'Cloud Disconnected (Local Mode)',
+        label: 'Cloud Disconnected',
       });
-      callbacks.onError?.('Unable to load Online Archive. Showing local archive.');
+      callbacks.onError?.('Unable to load Online Archive.');
       try {
         handleFirestoreError(error, OperationType.LIST, REPORTS_COLLECTION);
-      } catch {
-        // Keep UI resilient while preserving structured console diagnostics
-      }
+      } catch {}
     }
   );
 }
@@ -785,79 +685,48 @@ export const FieldDocStorageEngine = {
       ? String(report.id).replace(/[^a-zA-Z0-9_\-]/g, '_')
       : generateFieldDocId();
 
-    const runSave = async (): Promise<FieldDocReport> => {
-      const baseSaved: FieldDocReport = {
-        ...report,
-        id: safeId,
-        updated: Date.now(),
-        visibility: report.visibility || 'team',
-        syncStatus: 'local-only',
-      };
-
-      const list = getSanitizedLocalReports();
-      const idx = list.findIndex((x) => String(x.id) === baseSaved.id);
-      if (idx >= 0) list[idx] = baseSaved;
-      else list.unshift(baseSaved);
-      persistLocalReportsSafely(list);
-
-      const firestore = db;
-      const actorUid = resolveActorUid(getCurrentAuthUser());
-      if (firestore && navigator.onLine) {
-        const synced = await writeReportAndSlotsToFirestore(
-          baseSaved,
-          actorUid,
-          baseSaved.ownerUid
-        );
-        const refreshedList = getSanitizedLocalReports();
-        const rIdx = refreshedList.findIndex((x) => String(x.id) === synced.id);
-        if (rIdx >= 0) refreshedList[rIdx] = synced;
-        else refreshedList.unshift(synced);
-        persistLocalReportsSafely(refreshedList);
-        return synced;
-      }
-
-      return baseSaved;
+    const baseSaved: FieldDocReport = {
+      ...report,
+      id: safeId,
+      updated: Date.now(),
+      visibility: report.visibility || 'team',
+      syncStatus: 'synced',
     };
 
-    const previous = inFlightReportSaves.get(safeId);
-    const nextPromise = previous
-      ? previous.catch(() => undefined).then(runSave)
-      : runSave();
-    inFlightReportSaves.set(safeId, nextPromise);
-    try {
-      return await nextPromise;
-    } finally {
-      if (inFlightReportSaves.get(safeId) === nextPromise) {
-        inFlightReportSaves.delete(safeId);
-      }
+    const idx = currentCloudReports.findIndex((x) => String(x.id) === baseSaved.id);
+    if (idx >= 0) currentCloudReports[idx] = baseSaved;
+    else currentCloudReports.unshift(baseSaved);
+    activeCallbacks?.onReportsMerged([...currentCloudReports]);
+
+    const firestore = db;
+    const actorUid = resolveActorUid(getCurrentAuthUser());
+    if (firestore) {
+      void writeReportAndSlotsToFirestore(baseSaved, actorUid, baseSaved.ownerUid)
+        .then((synced) => {
+          const rIdx = currentCloudReports.findIndex((x) => String(x.id) === synced.id);
+          if (rIdx >= 0) currentCloudReports[rIdx] = synced;
+          activeCallbacks?.onReportsMerged([...currentCloudReports]);
+        })
+        .catch(() => {});
     }
+
+    return baseSaved;
   },
 
   getReports(): FieldDocReport[] {
-    return mergeLocalAndCloudReports(getSanitizedLocalReports(), currentCloudReports);
+    return [...currentCloudReports];
   },
 
   async deleteReport(id: string, visibility: 'team' | 'private' = 'team'): Promise<void> {
     const targetId = String(id);
-    const pendingSave = inFlightReportSaves.get(targetId);
-    if (pendingSave) {
-      await pendingSave.catch(() => undefined);
-    }
-
     selfDeletedIds.add(targetId);
     currentCloudReports = currentCloudReports.filter((x) => String(x.id) !== targetId);
-    const list = getSanitizedLocalReports().filter((x) => String(x.id) !== targetId);
-    persistLocalReportsSafely(list);
+    activeCallbacks?.onReportsMerged([...currentCloudReports]);
 
     const firestore = db;
-    if (firestore && navigator.onLine) {
-      const reportPath = `${REPORTS_COLLECTION}/${targetId}`;
+    if (firestore) {
       const parentRef = doc(firestore, REPORTS_COLLECTION, targetId);
       try {
-        const parentSnap = await getDoc(parentRef);
-        if (!parentSnap.exists()) {
-          return;
-        }
         const slotSnap = await getDocs(
           query(
             collection(firestore, REPORTS_COLLECTION, targetId, 'slots'),
@@ -877,7 +746,7 @@ export const FieldDocStorageEngine = {
         await parentBatch.commit();
       } catch (error) {
         selfDeletedIds.delete(targetId);
-        handleFirestoreError(error, OperationType.DELETE, reportPath);
+        handleFirestoreError(error, OperationType.DELETE, `${REPORTS_COLLECTION}/${targetId}`);
       }
     }
   },

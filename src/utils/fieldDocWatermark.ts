@@ -157,7 +157,7 @@ export function drawConotaWatermark(
 }
 
 export async function shrinkPhotoWithWatermark(
-  file: File,
+  file: Blob,
   state: Pick<FieldDocReport, 'wmOn' | 'wmLoc' | 'title' | 'date' | 'wmGps' | 'author' | 'email'>
 ): Promise<string> {
   const objectUrl = URL.createObjectURL(file);

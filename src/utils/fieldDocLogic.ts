@@ -316,6 +316,66 @@ export function createBlankSlot(): FieldDocSlot {
   return { img: '', desc: '' };
 }
 
+export interface ClipboardItemLike {
+  kind: string;
+  type: string;
+  getAsFile: () => Blob | null;
+}
+
+export function extractImageFromClipboardLike(
+  items?: ArrayLike<ClipboardItemLike> | null,
+  files?: ArrayLike<{ type?: string } & Blob> | null
+): Blob | null {
+  if (items) {
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item && item.kind === 'file' && item.type.startsWith('image/')) {
+        const blob = item.getAsFile();
+        if (blob) return blob;
+      }
+    }
+  }
+  if (files) {
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i];
+      if (file && (!file.type || file.type.startsWith('image/'))) {
+        return file;
+      }
+    }
+  }
+  return null;
+}
+
+export function resolvePasteTargetSlot(
+  slots: ReadonlyArray<Pick<FieldDocSlot, 'img'>>,
+  preferredIndex: number | null,
+  maxSlots = 50
+): { slotIndex: number; appendNewSlot: boolean } {
+  if (
+    preferredIndex !== null &&
+    preferredIndex >= 0 &&
+    preferredIndex < slots.length &&
+    !slots[preferredIndex]?.img
+  ) {
+    return { slotIndex: preferredIndex, appendNewSlot: false };
+  }
+
+  const firstEmpty = slots.findIndex((s) => !s.img);
+  if (firstEmpty !== -1) {
+    return { slotIndex: firstEmpty, appendNewSlot: false };
+  }
+
+  if (slots.length < maxSlots) {
+    return { slotIndex: slots.length, appendNewSlot: true };
+  }
+
+  const fallbackIndex =
+    preferredIndex !== null && preferredIndex >= 0 && preferredIndex < slots.length
+      ? preferredIndex
+      : Math.max(0, slots.length - 1);
+  return { slotIndex: fallbackIndex, appendNewSlot: false };
+}
+
 export function createFreshFieldDocReport(opts?: {
   org?: string;
   site?: string;

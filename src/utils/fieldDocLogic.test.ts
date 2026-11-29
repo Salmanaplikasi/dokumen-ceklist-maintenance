@@ -5,6 +5,7 @@ import {
   buildItemsList,
   clampFieldDocReportForCloud,
   createFreshFieldDocReport,
+  extractImageFromClipboardLike,
   filterArchiveReports,
   filterAssetItems,
   formatEnglishDate,
@@ -15,6 +16,7 @@ import {
   normalizeLegacyFieldDocDefaults,
   parseCloudAutoConnectParam,
   parseDateRangeToIsoPair,
+  resolvePasteTargetSlot,
   sanitizeFieldDocFilename,
   sanitizeLocalReports,
   toIsoDateIfValid,
@@ -435,6 +437,41 @@ test('Word (.docx) and Excel (.xlsx) builders output 100% English headers and pr
   assert.ok(combinedXlsxXml.includes('[ No Photo ]'));
   assert.ok(combinedXlsxXml.includes('No description notes.'));
   assert.equal(combinedXlsxXml.includes('DOKUMENTASI FOTO'), false);
+});
+
+test('extractImageFromClipboardLike extracts pasted image blobs and ignores plain text', () => {
+  const fakeBlob = new Blob(['png-data'], { type: 'image/png' });
+  const textOnly = extractImageFromClipboardLike(
+    [{ kind: 'string', type: 'text/plain', getAsFile: () => null }],
+    null
+  );
+  assert.equal(textOnly, null);
+
+  const fromItems = extractImageFromClipboardLike(
+    [
+      { kind: 'string', type: 'text/plain', getAsFile: () => null },
+      { kind: 'file', type: 'image/png', getAsFile: () => fakeBlob },
+    ],
+    null
+  );
+  assert.equal(fromItems, fakeBlob);
+
+  const fallbackBlob = new Blob(['jpeg-data'], { type: 'image/jpeg' });
+  const fromFiles = extractImageFromClipboardLike(null, [fallbackBlob]);
+  assert.equal(fromFiles, fallbackBlob);
+});
+
+test('resolvePasteTargetSlot prefers empty focused slot, else next empty slot, else appends up to 50', () => {
+  const slots = [{ img: 'data:image/jpeg;base64,A' }, { img: '' }, { img: '' }];
+  assert.deepEqual(resolvePasteTargetSlot(slots, 2), { slotIndex: 2, appendNewSlot: false });
+  assert.deepEqual(resolvePasteTargetSlot(slots, 0), { slotIndex: 1, appendNewSlot: false });
+  assert.deepEqual(resolvePasteTargetSlot(slots, null), { slotIndex: 1, appendNewSlot: false });
+
+  const allFilled = [{ img: 'A' }, { img: 'B' }, { img: 'C' }];
+  assert.deepEqual(resolvePasteTargetSlot(allFilled, null), { slotIndex: 3, appendNewSlot: true });
+
+  const maxed = Array.from({ length: 50 }, () => ({ img: 'X' }));
+  assert.deepEqual(resolvePasteTargetSlot(maxed, 4), { slotIndex: 4, appendNewSlot: false });
 });
 
 

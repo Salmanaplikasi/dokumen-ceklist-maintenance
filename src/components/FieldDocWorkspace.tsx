@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent } from 'react';
 import {
   Calendar,
   Camera,
   Check,
+  ClipboardPaste,
   Cloud,
   FileDown,
   FileSpreadsheet,
@@ -31,11 +32,14 @@ import type {
 } from '../types/fielddoc.ts';
 import {
   buildItemsList,
+  createBlankSlot,
+  extractImageFromClipboardLike,
   filterAssetItems,
   formatEnglishDate,
   formatEnglishDateRange,
   normalizeEnglishDateText,
   parseDateRangeToIsoPair,
+  resolvePasteTargetSlot,
   todayIso,
 } from '../utils/fieldDocLogic.ts';
 import {
@@ -91,11 +95,14 @@ export function FieldDocWorkspace({
   const [rangeStartIso, setRangeStartIso] = useState(() => todayIso());
   const [rangeEndIso, setRangeEndIso] = useState('');
   const [targetSlotIndex, setTargetSlotIndex] = useState<number>(0);
+  const [activePasteSlotIndex, setActivePasteSlotIndex] = useState<number | null>(null);
 
   const orgInputRef = useRef<HTMLInputElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const reportRef = useRef(report);
+  reportRef.current = report;
 
   const allItems = useMemo(() => buildItemsList(report.site), [report.site]);
   const { matches: filteredAssets, overflowCount } = useMemo(
@@ -112,8 +119,62 @@ export function FieldDocWorkspace({
   const orgDisplay = report.org.trim() || DEFAULT_FIELDDOC_ORG;
   const cachedPos = getLastKnownOnlinePos();
 
+  const applyPhotoBlobToSlot = useCallback(
+    async (
+      blob: Blob,
+      explicitSlotIndex: number | null,
+      options?: { replaceExplicit?: boolean; successToast?: string }
+    ) => {
+      const currentReport = reportRef.current;
+      const previewTargetIdx =
+        options?.replaceExplicit &&
+        explicitSlotIndex !== null &&
+        explicitSlotIndex >= 0 &&
+        explicitSlotIndex < currentReport.slots.length
+          ? explicitSlotIndex
+          : resolvePasteTargetSlot(currentReport.slots, explicitSlotIndex).slotIndex;
+      onToast('Processing photo & stamping location watermark...');
+      try {
+        const dataUrl = await shrinkPhotoWithWatermark(blob, currentReport);
+        onUpdateReport((prev) => {
+          const nextSlots = [...prev.slots];
+          let targetIdx: number;
+          if (
+            options?.replaceExplicit &&
+            explicitSlotIndex !== null &&
+            explicitSlotIndex >= 0 &&
+            explicitSlotIndex < nextSlots.length
+          ) {
+            targetIdx = explicitSlotIndex;
+          } else {
+            const resolved = resolvePasteTargetSlot(nextSlots, explicitSlotIndex);
+            if (resolved.appendNewSlot) {
+              nextSlots.push(createBlankSlot());
+            }
+            targetIdx = resolved.slotIndex;
+          }
+          if (nextSlots[targetIdx]) {
+            nextSlots[targetIdx] = {
+              ...nextSlots[targetIdx],
+              img: dataUrl,
+            };
+          }
+          return { ...prev, slots: nextSlots };
+        });
+        onToast(
+          options?.successToast ||
+            `Photo added to DOC #${String(previewTargetIdx + 1).padStart(2, '0')} with location watermark.`
+        );
+      } catch {
+        onToast('Failed to read or process photo.', true);
+      }
+    },
+    [onToast, onUpdateReport]
+  );
+
   const triggerPhotoInput = (slotIdx: number, mode: 'camera' | 'gallery') => {
     setTargetSlotIndex(slotIdx);
+    setActivePasteSlotIndex(slotIdx);
     if (mode === 'camera') {
       cameraInputRef.current?.click();
     } else {
@@ -125,25 +186,81 @@ export function FieldDocWorkspace({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    await applyPhotoBlobToSlot(file, targetSlotIndex, {
+      replaceExplicit: true,
+      successToast: 'Photo added successfully with location watermark.',
+    });
+  };
 
-    onToast('Processing photo & stamping location watermark...');
+  const handleSlotButtonPaste = async (slotIdx: number) => {
+    setActivePasteSlotIndex(slotIdx);
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.read) {
+      onToast('Press Ctrl+V (or Cmd+V on Mac) to paste your copied image into this slot.');
+      return;
+    }
+
     try {
-      const dataUrl = await shrinkPhotoWithWatermark(file, report);
-      onUpdateReport((prev) => {
-        const nextSlots = [...prev.slots];
-        if (nextSlots[targetSlotIndex]) {
-          nextSlots[targetSlotIndex] = {
-            ...nextSlots[targetSlotIndex],
-            img: dataUrl,
-          };
+      const clipboardItems = await navigator.clipboard.read();
+      for (const item of clipboardItems) {
+        const imageType = item.types.find((t) => t.startsWith('image/'));
+        if (imageType) {
+          const blob = await item.getType(imageType);
+          await applyPhotoBlobToSlot(blob, slotIdx, {
+            replaceExplicit: true,
+            successToast: `Pasted photo added to DOC #${String(slotIdx + 1).padStart(2, '0')}!`,
+          });
+          return;
         }
-        return { ...prev, slots: nextSlots };
-      });
-      onToast('Photo added successfully with location watermark.');
+        if (item.types.includes('text/plain')) {
+          const textBlob = await item.getType('text/plain');
+          const txt = (await textBlob.text()).trim();
+          if (/^data:image\/[a-zA-Z0-9+.-]+;base64,/.test(txt)) {
+            const res = await fetch(txt);
+            const imgBlob = await res.blob();
+            await applyPhotoBlobToSlot(imgBlob, slotIdx, {
+              replaceExplicit: true,
+              successToast: `Pasted photo added to DOC #${String(slotIdx + 1).padStart(2, '0')}!`,
+            });
+            return;
+          }
+        }
+      }
+      onToast('No image found in clipboard. Copy an image first, then click Paste or press Ctrl+V.', true);
     } catch {
-      onToast('Failed to read or process photo.', true);
+      onToast('Press Ctrl+V (or Cmd+V) directly on this slot card to paste your copied photo.');
     }
   };
+
+  const handleSlotCardPaste = (e: ClipboardEvent<HTMLDivElement>, slotIdx: number) => {
+    const imgBlob = extractImageFromClipboardLike(e.clipboardData?.items, e.clipboardData?.files);
+    if (!imgBlob) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setActivePasteSlotIndex(slotIdx);
+    void applyPhotoBlobToSlot(imgBlob, slotIdx, {
+      replaceExplicit: true,
+      successToast: `Pasted photo added to DOC #${String(slotIdx + 1).padStart(2, '0')}!`,
+    });
+  };
+
+  // Global Ctrl+V / Cmd+V listener while FieldDoc Photo workspace is mounted
+  useEffect(() => {
+    const handleWindowPaste = (e: globalThis.ClipboardEvent) => {
+      if (e.defaultPrevented) return;
+      const imgBlob = extractImageFromClipboardLike(
+        e.clipboardData?.items,
+        e.clipboardData?.files
+      );
+      if (!imgBlob) return;
+      e.preventDefault();
+      void applyPhotoBlobToSlot(imgBlob, activePasteSlotIndex, {
+        replaceExplicit: false,
+      });
+    };
+
+    window.addEventListener('paste', handleWindowPaste);
+    return () => window.removeEventListener('paste', handleWindowPaste);
+  }, [activePasteSlotIndex, applyPhotoBlobToSlot]);
 
   const handleSelectAsset = (item: FieldDocAssetItem) => {
     const prefix = report.site.trim();
@@ -203,7 +320,7 @@ export function FieldDocWorkspace({
             </button>
           </div>
           <p className="text-xs sm:text-sm text-slate-600">
-            Field photo documentation with automatic GPS &amp; timestamp watermark, synced online to Team Archive and ready to export to Excel, Word, or PDF.
+            Add field photos via camera, gallery, or copy-paste (Ctrl+V) with automatic GPS &amp; timestamp watermark, synced online to Team Archive.
           </p>
         </div>
 
@@ -693,7 +810,16 @@ export function FieldDocWorkspace({
                   return (
                     <div
                       key={globalIdx}
-                      className="border border-slate-200 rounded-xl p-3 bg-white flex flex-col gap-2.5"
+                      tabIndex={0}
+                      onFocus={() => setActivePasteSlotIndex(globalIdx)}
+                      onMouseEnter={() => setActivePasteSlotIndex(globalIdx)}
+                      onPaste={(e) => handleSlotCardPaste(e, globalIdx)}
+                      aria-label={`Documentation Slot ${numStr}`}
+                      className={`border rounded-xl p-3 bg-white flex flex-col gap-2.5 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-600/30 ${
+                        activePasteSlotIndex === globalIdx
+                          ? 'border-blue-400'
+                          : 'border-slate-200'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono-num text-xs font-extrabold text-blue-800">
@@ -717,50 +843,69 @@ export function FieldDocWorkspace({
                               alt={`Documentation Photo #${numStr}`}
                               className="w-full h-full object-cover block"
                             />
-                            <div className="absolute inset-x-0 bottom-0 p-2 bg-slate-950/80 backdrop-blur-xs flex items-center gap-1.5">
+                            <div className="absolute inset-x-0 bottom-0 p-1.5 bg-slate-950/80 backdrop-blur-xs flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => triggerPhotoInput(globalIdx, 'camera')}
-                                className="flex-1 min-h-[38px] px-2.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                className="flex-1 min-h-[36px] px-2 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                               >
-                                <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                                <Camera className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>Camera</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => triggerPhotoInput(globalIdx, 'gallery')}
-                                className="min-h-[38px] px-2.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                className="min-h-[36px] px-2 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                               >
-                                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                                <FolderOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>Gallery</span>
+                              </button>
+                              <button
+                                type="button"
+                                title="Paste photo from clipboard"
+                                aria-label={`Paste photo to DOC #${numStr}`}
+                                onClick={() => void handleSlotButtonPaste(globalIdx)}
+                                className="min-h-[36px] px-2 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <ClipboardPaste className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Paste</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => onClearSlotImage(globalIdx)}
                                 aria-label={`Delete photo ${numStr}`}
-                                className="min-h-[38px] min-w-[38px] rounded-lg bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer"
+                                className="min-h-[36px] min-w-[36px] rounded-lg bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer shrink-0"
                               >
                                 <X className="w-4 h-4" />
                               </button>
                             </div>
                           </>
                         ) : (
-                          <div className="w-full h-full p-2.5 flex gap-2">
+                          <div className="w-full h-full p-2 grid grid-cols-2 grid-rows-[1fr_auto] gap-2">
                             <button
                               type="button"
                               onClick={() => triggerPhotoInput(globalIdx, 'camera')}
-                              className="flex-1 rounded-lg border-2 border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50 bg-white text-slate-800 flex flex-col items-center justify-center gap-1.5 text-xs font-bold cursor-pointer transition-colors"
+                              className="rounded-lg border-2 border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50 bg-white text-slate-800 flex flex-col items-center justify-center gap-1 text-xs font-bold cursor-pointer transition-colors"
                             >
-                              <Camera className="w-6 h-6 text-blue-700" aria-hidden="true" />
+                              <Camera className="w-5 h-5 text-blue-700" aria-hidden="true" />
                               <span>Take Photo</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => triggerPhotoInput(globalIdx, 'gallery')}
-                              className="flex-1 rounded-lg border-2 border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50 bg-white text-slate-800 flex flex-col items-center justify-center gap-1.5 text-xs font-bold cursor-pointer transition-colors"
+                              className="rounded-lg border-2 border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50 bg-white text-slate-800 flex flex-col items-center justify-center gap-1 text-xs font-bold cursor-pointer transition-colors"
                             >
-                              <FolderOpen className="w-6 h-6 text-slate-600" aria-hidden="true" />
+                              <FolderOpen className="w-5 h-5 text-slate-600" aria-hidden="true" />
                               <span>Choose Gallery</span>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Paste Photo for DOC #${numStr}`}
+                              onClick={() => void handleSlotButtonPaste(globalIdx)}
+                              className="col-span-2 min-h-[42px] px-3 rounded-lg border-2 border-dashed border-blue-300 hover:border-blue-600 hover:bg-blue-50 bg-white text-blue-800 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer transition-colors"
+                            >
+                              <ClipboardPaste className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              <span>Paste Photo (Ctrl+V)</span>
                             </button>
                           </div>
                         )}

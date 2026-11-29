@@ -579,7 +579,7 @@ export async function refreshTeamArchiveFromServer(): Promise<FieldDocReport[]> 
       snap = await getDocs(teamQuery);
     }
 
-    const localBeforeMerge = getSanitizedLocalReports();
+    const localBeforeMerge = currentCloudReports.length > 0 ? currentCloudReports : getSanitizedLocalReports();
     const localById = new Map(localBeforeMerge.map((r) => [String(r.id), r]));
     const cloudIds = new Set<string>();
     const toHydrate: Array<{ report: FieldDocReport; notifyOpenEditor: boolean }> = [];
@@ -668,10 +668,12 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
   activeSnapshotUnsub = onSnapshot(
     teamQuery,
     async (snapshot) => {
+      const existingById = new Map(currentCloudReports.map((r) => [String(r.id), r]));
       const cloudList: FieldDocReport[] = snapshot.docs.map((docSnap) => {
         const data = docSnap.data() as Record<string, unknown>;
         const id = String(data.id || docSnap.id);
-        return mapCloudDocSnapToReport(id, data);
+        const cached = existingById.get(id);
+        return mapCloudDocSnapToReport(id, data, cached);
       });
 
       currentCloudReports = cloudList;

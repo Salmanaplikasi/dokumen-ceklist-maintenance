@@ -800,3 +800,80 @@ export function clampFieldDocReportForCloud(
   };
 }
 
+export interface PhotoFrameTransform {
+  zoom: number;
+  panX: number; // Normalized fraction of frame width (-1.5 .. 1.5)
+  panY: number; // Normalized fraction of frame height (-1.5 .. 1.5)
+  rotationDeg: 0 | 90 | 180 | 270;
+}
+
+export const DEFAULT_PHOTO_TRANSFORM: PhotoFrameTransform = {
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  rotationDeg: 0,
+};
+
+export function getEffectiveRotatedSize(
+  imgW: number,
+  imgH: number,
+  rotationDeg: 0 | 90 | 180 | 270
+): { width: number; height: number } {
+  const safeW = Math.max(1, imgW);
+  const safeH = Math.max(1, imgH);
+  return rotationDeg === 90 || rotationDeg === 270
+    ? { width: safeH, height: safeW }
+    : { width: safeW, height: safeH };
+}
+
+/**
+ * Returns the zoom multiplier (relative to 4:3 cover scale = 1.0) that fits the entire image
+ * inside the frame without cropping any edge. Always <= 1.
+ */
+export function getContainZoomRatio(
+  imgW: number,
+  imgH: number,
+  frameW: number,
+  frameH: number,
+  rotationDeg: 0 | 90 | 180 | 270 = 0
+): number {
+  const rot = getEffectiveRotatedSize(imgW, imgH, rotationDeg);
+  const coverScale = Math.max(frameW / rot.width, frameH / rot.height);
+  const containScale = Math.min(frameW / rot.width, frameH / rot.height);
+  if (!coverScale) return 1;
+  return Number(Math.max(0.25, Math.min(1, containScale / coverScale)).toFixed(3));
+}
+
+export function computePhotoFrameRect(
+  imgW: number,
+  imgH: number,
+  frameW: number,
+  frameH: number,
+  transform: PhotoFrameTransform
+): {
+  drawW: number;
+  drawH: number;
+  centerX: number;
+  centerY: number;
+  unrotatedDrawW: number;
+  unrotatedDrawH: number;
+} {
+  const safeZoom = Math.max(0.25, Math.min(4.0, Number.isFinite(transform.zoom) ? transform.zoom : 1));
+  const safePanX = Math.max(-1.5, Math.min(1.5, Number.isFinite(transform.panX) ? transform.panX : 0));
+  const safePanY = Math.max(-1.5, Math.min(1.5, Number.isFinite(transform.panY) ? transform.panY : 0));
+
+  const rot = getEffectiveRotatedSize(imgW, imgH, transform.rotationDeg);
+  const coverScale = Math.max(frameW / rot.width, frameH / rot.height);
+  const scale = coverScale * safeZoom;
+
+  return {
+    drawW: rot.width * scale,
+    drawH: rot.height * scale,
+    unrotatedDrawW: Math.max(1, imgW) * scale,
+    unrotatedDrawH: Math.max(1, imgH) * scale,
+    centerX: frameW / 2 + safePanX * frameW,
+    centerY: frameH / 2 + safePanY * frameH,
+  };
+}
+
+

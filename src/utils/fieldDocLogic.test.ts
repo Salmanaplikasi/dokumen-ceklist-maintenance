@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEFAULT_PHOTO_TRANSFORM,
   buildCloudShareUrl,
   buildItemsList,
   clampFieldDocReportForCloud,
+  computePhotoFrameRect,
   createFreshFieldDocReport,
   extractImageFromClipboardLike,
   filterArchiveReports,
@@ -11,6 +13,7 @@ import {
   formatEnglishDate,
   formatEnglishDateRange,
   formatEnglishFullDay,
+  getContainZoomRatio,
   mergeLocalAndCloudReports,
   normalizeEnglishDateText,
   normalizeLegacyFieldDocDefaults,
@@ -472,6 +475,55 @@ test('resolvePasteTargetSlot prefers empty focused slot, else next empty slot, e
 
   const maxed = Array.from({ length: 50 }, () => ({ img: 'X' }));
   assert.deepEqual(resolvePasteTargetSlot(maxed, 4), { slotIndex: 4, appendNewSlot: false });
+});
+
+test('getContainZoomRatio computes exact no-crop zoom for landscape, portrait, and rotated photos', () => {
+  // Exact 4:3 matches cover and contain equally -> 1
+  assert.equal(getContainZoomRatio(1600, 1200, 800, 600, 0), 1);
+
+  // Portrait 900x1600 in 800x600: coverScale = 800/900 = 0.8889, containScale = 600/1600 = 0.375 -> ~0.422
+  const portraitRatio = getContainZoomRatio(900, 1600, 800, 600, 0);
+  assert.ok(portraitRatio > 0.41 && portraitRatio < 0.43, `Got ${portraitRatio}`);
+
+  // Rotated 90 deg makes portrait behave as 1600x900 landscape: cover=600/900=0.6667, contain=800/1600=0.5 -> 0.75
+  assert.equal(getContainZoomRatio(900, 1600, 800, 600, 90), 0.75);
+});
+
+test('computePhotoFrameRect supports zoom in/out, multi-directional pan, and 90-degree rotation', () => {
+  // Default cover transform on 1600x900 in 800x600: height fills 600, width extends to ~1066.67 centered
+  const base = computePhotoFrameRect(1600, 900, 800, 600, DEFAULT_PHOTO_TRANSFORM);
+  assert.equal(Math.round(base.drawH), 600);
+  assert.ok(base.drawW > 1066 && base.drawW < 1068);
+  assert.equal(base.centerX, 400);
+  assert.equal(base.centerY, 300);
+
+  // Zoom out 0.5 halves draw dimensions, zoom in 2.0 doubles them
+  const smaller = computePhotoFrameRect(1600, 900, 800, 600, {
+    ...DEFAULT_PHOTO_TRANSFORM,
+    zoom: 0.5,
+  });
+  assert.equal(Math.round(smaller.drawH), 300);
+
+  const bigger = computePhotoFrameRect(1600, 900, 800, 600, {
+    zoom: 2,
+    panX: 0.25,
+    panY: -0.2,
+    rotationDeg: 0,
+  });
+  assert.equal(Math.round(bigger.drawH), 1200);
+  assert.equal(bigger.centerX, 600); // 400 + 0.25*800
+  assert.equal(bigger.centerY, 180); // 300 - 0.2*600
+
+  // Rotation by 90 deg swaps effective frame dimensions while keeping unrotatedDrawW/H for canvas transform
+  const rotated = computePhotoFrameRect(900, 1600, 800, 600, {
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    rotationDeg: 90,
+  });
+  assert.equal(Math.round(rotated.drawH), 600);
+  assert.equal(Math.round(rotated.unrotatedDrawW), 600);
+  assert.ok(rotated.unrotatedDrawH > 1066);
 });
 
 

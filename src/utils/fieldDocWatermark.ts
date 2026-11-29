@@ -1,6 +1,9 @@
 import type { CachedGpsPosition, FieldDocReport } from '../types/fielddoc.ts';
 import {
+  DEFAULT_PHOTO_TRANSFORM,
   FDOC_KEYS,
+  type PhotoFrameTransform,
+  computePhotoFrameRect,
   formatEnglishDate,
   nowTimeStr,
   todayEnglishDate,
@@ -156,11 +159,59 @@ export function drawConotaWatermark(
   ctx.restore();
 }
 
-export async function shrinkPhotoWithWatermark(
-  file: Blob,
-  state: Pick<FieldDocReport, 'wmOn' | 'wmLoc' | 'title' | 'date' | 'wmGps' | 'author' | 'email'>
+export function renderFramedPhotoOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  width: number,
+  height: number,
+  state: Pick<FieldDocReport, 'wmOn' | 'wmLoc' | 'title' | 'date' | 'wmGps' | 'author' | 'email'>,
+  transform: PhotoFrameTransform = DEFAULT_PHOTO_TRANSFORM
+): void {
+  const natW = img.naturalWidth || 800;
+  const natH = img.naturalHeight || 600;
+  const rect = computePhotoFrameRect(natW, natH, width, height, transform);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.save();
+  ctx.translate(rect.centerX, rect.centerY);
+  if (transform.rotationDeg) {
+    ctx.rotate((transform.rotationDeg * Math.PI) / 180);
+  }
+  ctx.drawImage(
+    img,
+    -rect.unrotatedDrawW / 2,
+    -rect.unrotatedDrawH / 2,
+    rect.unrotatedDrawW,
+    rect.unrotatedDrawH
+  );
+  ctx.restore();
+
+  drawConotaWatermark(ctx, width, height, state);
+}
+
+export async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to read image data URL.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function renderFramedPhotoWithWatermark(
+  source: Blob | string,
+  state: Pick<FieldDocReport, 'wmOn' | 'wmLoc' | 'title' | 'date' | 'wmGps' | 'author' | 'email'>,
+  transform: PhotoFrameTransform = DEFAULT_PHOTO_TRANSFORM
 ): Promise<string> {
-  const objectUrl = URL.createObjectURL(file);
+  const objectUrl = typeof source === 'string' ? source : URL.createObjectURL(source);
   try {
     const img = await loadImg(objectUrl);
     const W = 800;
@@ -171,24 +222,26 @@ export async function shrinkPhotoWithWatermark(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is unavailable.');
 
-    const scale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
-    const dw = img.naturalWidth * scale;
-    const dh = img.naturalHeight * scale;
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, W, H);
-    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-
-    drawConotaWatermark(ctx, W, H, state);
-    let dataUrl = canvas.toDataURL('image/jpeg', 0.75);
-    let quality = 0.65;
+    renderFramedPhotoOnCanvas(ctx, img, W, H, state, transform);
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    let quality = 0.68;
     while (dataUrl.length > 430000 && quality >= 0.35) {
       dataUrl = canvas.toDataURL('image/jpeg', quality);
       quality -= 0.1;
     }
     return dataUrl;
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    if (typeof source !== 'string') {
+      URL.revokeObjectURL(objectUrl);
+    }
   }
+}
+
+export async function shrinkPhotoWithWatermark(
+  file: Blob,
+  state: Pick<FieldDocReport, 'wmOn' | 'wmLoc' | 'title' | 'date' | 'wmGps' | 'author' | 'email'>
+): Promise<string> {
+  return renderFramedPhotoWithWatermark(file, state, DEFAULT_PHOTO_TRANSFORM);
 }
 
 export async function compressDataUrlForCloud(

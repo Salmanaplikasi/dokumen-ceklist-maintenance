@@ -4,10 +4,12 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
   type DocumentReference,
@@ -47,6 +49,19 @@ let currentCloudReports: FieldDocReport[] = [];
 let currentSignedInUser: User | null = null;
 let migrationInFlight = false;
 const inFlightReportSaves = new Map<string, Promise<FieldDocReport>>();
+const selfSavedTimestamps = new Map<string, number>();
+const selfDeletedIds = new Set<string>();
+let activeCallbacks: OnlineSyncCallbacks | null = null;
+
+export interface OnlineSyncCallbacks {
+  onReportsMerged: (reports: FieldDocReport[]) => void;
+  onStatusChange: (status: CloudConnectionState) => void;
+  onLocalMigrated?: (count: number) => void;
+  onRemoteReportUpdated?: (report: FieldDocReport) => void;
+  onRemoteReportDeleted?: (deletedReports: Array<{ id: string; title: string }>) => void;
+  getActiveOpenReportId?: () => string | null;
+  onError?: (msg: string) => void;
+}
 
 export function getOrCreateTeamActorUid(): string {
   try {
@@ -246,53 +261,83 @@ async function writeReportAndSlotsToFirestore(
     .filter((oldSlotId) => !desiredSlotIds.has(oldSlotId))
     .map((oldSlotId) => doc(firestore, REPORTS_COLLECTION, clamped.id, 'slots', oldSlotId));
 
+  selfDeletedIds.delete(clamped.id);
+  let finalClientUpdatedMs = clamped.clientUpdatedMs;
+  selfSavedTimestamps.set(clamped.id, finalClientUpdatedMs);
+
   try {
-    // Batch 1: Parent report doc + first SLOTS_PER_BATCH slots
-    const firstBatch = writeBatch(firestore);
     if (alreadyExistsInCloud) {
-      firstBatch.update(reportRef, baseReportPayload);
+      // Commit slot updates/creations/deletes FIRST so remote onSnapshot listeners
+      // only receive the parent update once all photo slots are already committed.
+      for (let i = 0; i < slotOps.length; i += SLOTS_PER_BATCH) {
+        const chunkBatch = writeBatch(firestore);
+        for (const op of slotOps.slice(i, i + SLOTS_PER_BATCH)) {
+          if (op.isExistingSlot) {
+            chunkBatch.update(op.slotRef, op.slotPayload);
+          } else {
+            chunkBatch.set(op.slotRef, {
+              ...op.slotPayload,
+              createdAt: serverTimestamp(),
+            });
+          }
+        }
+        await chunkBatch.commit();
+      }
+
+      for (let i = 0; i < deleteRefs.length; i += 10) {
+        const delBatch = writeBatch(firestore);
+        for (const ref of deleteRefs.slice(i, i + 10)) {
+          delBatch.delete(ref);
+        }
+        await delBatch.commit();
+      }
+
+      const finalBatch = writeBatch(firestore);
+      finalBatch.update(reportRef, baseReportPayload);
+      await finalBatch.commit();
     } else {
+      // New report: Batch 1 creates parent + first SLOTS_PER_BATCH slots
+      const firstBatch = writeBatch(firestore);
       firstBatch.set(reportRef, {
         ...baseReportPayload,
         createdAt: serverTimestamp(),
       });
-    }
 
-    for (const op of slotOps.slice(0, SLOTS_PER_BATCH)) {
-      if (op.isExistingSlot) {
-        firstBatch.update(op.slotRef, op.slotPayload);
-      } else {
-        firstBatch.set(op.slotRef, {
-          ...op.slotPayload,
-          createdAt: serverTimestamp(),
-        });
-      }
-    }
-    await firstBatch.commit();
-
-    // Remaining slot chunks (prevents hitting Firestore's 10MB batch limit on 12+ photo reports)
-    for (let i = SLOTS_PER_BATCH; i < slotOps.length; i += SLOTS_PER_BATCH) {
-      const chunkBatch = writeBatch(firestore);
-      for (const op of slotOps.slice(i, i + SLOTS_PER_BATCH)) {
+      for (const op of slotOps.slice(0, SLOTS_PER_BATCH)) {
         if (op.isExistingSlot) {
-          chunkBatch.update(op.slotRef, op.slotPayload);
+          firstBatch.update(op.slotRef, op.slotPayload);
         } else {
-          chunkBatch.set(op.slotRef, {
+          firstBatch.set(op.slotRef, {
             ...op.slotPayload,
             createdAt: serverTimestamp(),
           });
         }
       }
-      await chunkBatch.commit();
-    }
+      await firstBatch.commit();
 
-    // Trailing slot cleanups if report shrank
-    for (let i = 0; i < deleteRefs.length; i += 10) {
-      const delBatch = writeBatch(firestore);
-      for (const ref of deleteRefs.slice(i, i + 10)) {
-        delBatch.delete(ref);
+      for (let i = SLOTS_PER_BATCH; i < slotOps.length; i += SLOTS_PER_BATCH) {
+        const chunkBatch = writeBatch(firestore);
+        for (const op of slotOps.slice(i, i + SLOTS_PER_BATCH)) {
+          if (op.isExistingSlot) {
+            chunkBatch.update(op.slotRef, op.slotPayload);
+          } else {
+            chunkBatch.set(op.slotRef, {
+              ...op.slotPayload,
+              createdAt: serverTimestamp(),
+            });
+          }
+        }
+        await chunkBatch.commit();
       }
-      await delBatch.commit();
+
+      if (slotOps.length > SLOTS_PER_BATCH) {
+        finalClientUpdatedMs = Math.max(Date.now(), clamped.clientUpdatedMs + 1);
+        selfSavedTimestamps.set(clamped.id, finalClientUpdatedMs);
+        await updateDoc(reportRef, {
+          clientUpdatedMs: finalClientUpdatedMs,
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, reportPath);
@@ -306,7 +351,7 @@ async function writeReportAndSlotsToFirestore(
     slots: preparedSlots,
     slotCount: clamped.slotCount,
     filledCount: clamped.filledCount,
-    updated: clamped.clientUpdatedMs,
+    updated: finalClientUpdatedMs,
     syncStatus: 'synced',
   };
 }
@@ -345,9 +390,9 @@ export async function syncLocalArchiveToCloud(
 
       const cloudMatch = knownCloudById.get(String(localItem.id));
       const needsUpload =
-        (!cloudSnapshotIds?.has(String(localItem.id)) && !cloudMatch) ||
+        localItem.syncStatus === 'local-only' ||
         (cloudMatch && (localItem.updated || 0) > (cloudMatch.updated || 0)) ||
-        localItem.syncStatus === 'local-only';
+        (!cloudSnapshotIds && !cloudMatch && localItem.syncStatus !== 'synced');
 
       if (!needsUpload) continue;
 
@@ -418,13 +463,154 @@ export async function loadReportWithSlots(
   }
 }
 
-export function initOnlineFirebaseSync(callbacks: {
-  onReportsMerged: (reports: FieldDocReport[]) => void;
-  onStatusChange: (status: CloudConnectionState) => void;
-  onLocalMigrated?: (count: number) => void;
-  onError?: (msg: string) => void;
-}): void {
+function mapCloudDocSnapToReport(
+  id: string,
+  data: Record<string, unknown>,
+  cachedLocal?: FieldDocReport
+): FieldDocReport {
+  const slotCount =
+    typeof data.slotCount === 'number' && data.slotCount > 0
+      ? data.slotCount
+      : cachedLocal?.slots.length || 3;
+
+  const cloudUpdated =
+    typeof data.clientUpdatedMs === 'number' ? data.clientUpdatedMs : Date.now();
+  const isStaleCache =
+    Boolean(cachedLocal) && cloudUpdated > (cachedLocal?.updated || 0);
+
+  const slots: FieldDocSlot[] =
+    cachedLocal && cachedLocal.slots.length > 0 && !isStaleCache
+      ? cachedLocal.slots
+      : Array.from({ length: slotCount }, createBlankSlot);
+
+  return {
+    id,
+    org:
+      typeof data.org === 'string' && data.org.trim()
+        ? data.org
+        : DEFAULT_FIELDDOC_ORG,
+    site: typeof data.site === 'string' ? data.site : '',
+    title: typeof data.title === 'string' ? data.title : 'Tanpa Judul',
+    date: typeof data.date === 'string' && data.date ? data.date : todayIso(),
+    wmOn: data.wmOn === undefined ? true : Boolean(data.wmOn),
+    wmLoc: typeof data.wmLoc === 'string' ? data.wmLoc : '',
+    wmGps: typeof data.wmGps === 'string' ? data.wmGps : '',
+    author: typeof data.author === 'string' ? data.author : 'Teknisi',
+    email: typeof data.roleLabel === 'string' ? data.roleLabel : 'Teknisi Lapangan',
+    updated: cloudUpdated,
+    ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : undefined,
+    visibility: data.visibility === 'private' ? 'private' : 'team',
+    slotCount,
+    filledCount:
+      typeof data.filledCount === 'number'
+        ? data.filledCount
+        : slots.filter((s) => Boolean(s.img)).length,
+    slots,
+    syncStatus: 'synced',
+  };
+}
+
+async function hydrateStaleReportsInBackground(
+  reportsToHydrate: Array<{ report: FieldDocReport; notifyOpenEditor: boolean }>,
+  callbacks: OnlineSyncCallbacks | null
+): Promise<void> {
+  if (reportsToHydrate.length === 0) return;
+  let anyHydrated = false;
+  for (const item of reportsToHydrate) {
+    try {
+      const hydrated = await loadReportWithSlots(item.report);
+      const cIdx = currentCloudReports.findIndex((r) => String(r.id) === String(hydrated.id));
+      if (cIdx >= 0) {
+        currentCloudReports[cIdx] = hydrated;
+      }
+      anyHydrated = true;
+      if (item.notifyOpenEditor) {
+        callbacks?.onRemoteReportUpdated?.(hydrated);
+      }
+    } catch {
+      // Keep summary metadata intact if offline/transiently unavailable
+    }
+  }
+  if (anyHydrated) {
+    callbacks?.onReportsMerged(FieldDocStorageEngine.getReports());
+  }
+}
+
+export async function refreshTeamArchiveFromServer(): Promise<FieldDocReport[]> {
+  const firestore = db;
+  if (!firestore || !navigator.onLine) {
+    return FieldDocStorageEngine.getReports();
+  }
+
+  const teamQuery = query(
+    collection(firestore, REPORTS_COLLECTION),
+    where('visibility', '==', 'team')
+  );
+
+  try {
+    let snap;
+    try {
+      snap = await getDocsFromServer(teamQuery);
+    } catch {
+      snap = await getDocs(teamQuery);
+    }
+
+    const localBeforeMerge = getSanitizedLocalReports();
+    const localById = new Map(localBeforeMerge.map((r) => [String(r.id), r]));
+    const cloudIds = new Set<string>();
+    const toHydrate: Array<{ report: FieldDocReport; notifyOpenEditor: boolean }> = [];
+    const activeOpenId = activeCallbacks?.getActiveOpenReportId?.() ?? null;
+
+    const cloudList: FieldDocReport[] = snap.docs.map((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      const id = String(data.id || docSnap.id);
+      cloudIds.add(id);
+      const cachedLocal = localById.get(id);
+      const mapped = mapCloudDocSnapToReport(id, data, cachedLocal);
+      const isRemoteNewer =
+        Boolean(cachedLocal && (mapped.updated || 0) > (cachedLocal.updated || 0)) &&
+        selfSavedTimestamps.get(id) !== mapped.updated;
+      const isOpen = activeOpenId === id;
+      if (isRemoteNewer || (isOpen && selfSavedTimestamps.get(id) !== mapped.updated)) {
+        toHydrate.push({ report: mapped, notifyOpenEditor: isOpen });
+      }
+      return mapped;
+    });
+
+    const remoteDeleted: Array<{ id: string; title: string }> = [];
+    for (const prevLocal of localBeforeMerge) {
+      const lid = String(prevLocal.id || '');
+      if (
+        lid &&
+        prevLocal.syncStatus === 'synced' &&
+        !cloudIds.has(lid) &&
+        !selfDeletedIds.has(lid)
+      ) {
+        remoteDeleted.push({ id: lid, title: prevLocal.title || 'Tanpa Judul' });
+      }
+    }
+
+    currentCloudReports = cloudList;
+    const merged = mergeLocalAndCloudReports(localBeforeMerge, cloudList, {
+      pruneDeletedSynced: true,
+    });
+    persistLocalReportsSafely(merged);
+    activeCallbacks?.onReportsMerged(merged);
+    if (remoteDeleted.length > 0) {
+      activeCallbacks?.onRemoteReportDeleted?.(remoteDeleted);
+    }
+    if (toHydrate.length > 0) {
+      void hydrateStaleReportsInBackground(toHydrate, activeCallbacks);
+    }
+    return merged;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, REPORTS_COLLECTION);
+  }
+}
+
+export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
   stopOnlineFirebaseSync();
+  activeCallbacks = callbacks;
 
   // Immediately render existing local Arsip Tim so nothing is ever lost or hidden
   callbacks.onReportsMerged(getSanitizedLocalReports());
@@ -475,6 +661,30 @@ export function initOnlineFirebaseSync(callbacks: {
       const localBeforeMerge = getSanitizedLocalReports();
       const localById = new Map(localBeforeMerge.map((r) => [String(r.id), r]));
       const cloudIds = new Set<string>();
+      const activeOpenId = callbacks.getActiveOpenReportId?.() ?? null;
+      const toHydrate: Array<{ report: FieldDocReport; notifyOpenEditor: boolean }> = [];
+
+      const explicitRemovedIds = new Set<string>();
+      const remoteDeletedMap = new Map<string, string>();
+
+      for (const change of snapshot.docChanges()) {
+        if (change.type === 'removed') {
+          const removedId = String(change.doc.id);
+          explicitRemovedIds.add(removedId);
+          if (selfDeletedIds.has(removedId)) {
+            selfDeletedIds.delete(removedId);
+          } else {
+            const rawTitle = change.doc.data()?.title;
+            const fallbackTitle = localById.get(removedId)?.title;
+            remoteDeletedMap.set(
+              removedId,
+              typeof rawTitle === 'string' && rawTitle.trim()
+                ? rawTitle
+                : fallbackTitle || 'Tanpa Judul'
+            );
+          }
+        }
+      }
 
       const cloudList: FieldDocReport[] = snapshot.docs.map((docSnap) => {
         const data = docSnap.data() as Record<string, unknown>;
@@ -482,46 +692,43 @@ export function initOnlineFirebaseSync(callbacks: {
         cloudIds.add(id);
 
         const cachedLocal = localById.get(id);
-        const slotCount =
-          typeof data.slotCount === 'number' && data.slotCount > 0
-            ? data.slotCount
-            : cachedLocal?.slots.length || 3;
+        const mapped = mapCloudDocSnapToReport(id, data, cachedLocal);
+        const isEchoFromSelf = selfSavedTimestamps.get(id) === mapped.updated;
+        const isCloudNewerThanLocal =
+          !cachedLocal || (mapped.updated || 0) > (cachedLocal.updated || 0);
+        const isOpenInEditor = activeOpenId === id;
 
-        const slots: FieldDocSlot[] =
-          cachedLocal && cachedLocal.slots.length > 0
-            ? cachedLocal.slots
-            : Array.from({ length: slotCount }, createBlankSlot);
+        if (!isEchoFromSelf && isCloudNewerThanLocal && (cachedLocal || isOpenInEditor)) {
+          toHydrate.push({
+            report: mapped,
+            notifyOpenEditor: isOpenInEditor,
+          });
+        }
 
-        return {
-          id,
-          org:
-            typeof data.org === 'string' && data.org.trim()
-              ? data.org
-              : DEFAULT_FIELDDOC_ORG,
-          site: typeof data.site === 'string' ? data.site : '',
-          title: typeof data.title === 'string' ? data.title : 'Tanpa Judul',
-          date: typeof data.date === 'string' && data.date ? data.date : todayIso(),
-          wmOn: data.wmOn === undefined ? true : Boolean(data.wmOn),
-          wmLoc: typeof data.wmLoc === 'string' ? data.wmLoc : '',
-          wmGps: typeof data.wmGps === 'string' ? data.wmGps : '',
-          author: typeof data.author === 'string' ? data.author : 'Teknisi',
-          email: typeof data.roleLabel === 'string' ? data.roleLabel : 'Teknisi Lapangan',
-          updated:
-            typeof data.clientUpdatedMs === 'number' ? data.clientUpdatedMs : Date.now(),
-          ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : undefined,
-          visibility: data.visibility === 'private' ? 'private' : 'team',
-          slotCount,
-          filledCount:
-            typeof data.filledCount === 'number'
-              ? data.filledCount
-              : slots.filter((s) => Boolean(s.img)).length,
-          slots,
-          syncStatus: 'synced',
-        };
+        return mapped;
       });
 
+      const authoritativeServerSync = !snapshot.metadata.fromCache;
+      if (authoritativeServerSync) {
+        for (const prevLocal of localBeforeMerge) {
+          const lid = String(prevLocal.id || '');
+          if (
+            lid &&
+            prevLocal.syncStatus === 'synced' &&
+            !cloudIds.has(lid) &&
+            !selfDeletedIds.has(lid) &&
+            !remoteDeletedMap.has(lid)
+          ) {
+            remoteDeletedMap.set(lid, prevLocal.title || 'Tanpa Judul');
+          }
+        }
+      }
+
       currentCloudReports = cloudList;
-      const merged = mergeLocalAndCloudReports(localBeforeMerge, cloudList);
+      const merged = mergeLocalAndCloudReports(localBeforeMerge, cloudList, {
+        pruneDeletedSynced: authoritativeServerSync || explicitRemovedIds.size > 0,
+        deletedIds: explicitRemovedIds,
+      });
       persistLocalReportsSafely(merged);
 
       const user = getCurrentAuthUser();
@@ -535,7 +742,17 @@ export function initOnlineFirebaseSync(callbacks: {
       });
       callbacks.onReportsMerged(merged);
 
-      if (!firstSnapshotHandled) {
+      if (remoteDeletedMap.size > 0) {
+        callbacks.onRemoteReportDeleted?.(
+          Array.from(remoteDeletedMap.entries()).map(([id, title]) => ({ id, title }))
+        );
+      }
+
+      if (toHydrate.length > 0) {
+        void hydrateStaleReportsInBackground(toHydrate, callbacks);
+      }
+
+      if (!firstSnapshotHandled && authoritativeServerSync) {
         firstSnapshotHandled = true;
         const { uploadedCount } = await syncLocalArchiveToCloud(cloudIds);
         if (uploadedCount > 0) {
@@ -623,6 +840,7 @@ export const FieldDocStorageEngine = {
       await pendingSave.catch(() => undefined);
     }
 
+    selfDeletedIds.add(targetId);
     currentCloudReports = currentCloudReports.filter((x) => String(x.id) !== targetId);
     const list = getSanitizedLocalReports().filter((x) => String(x.id) !== targetId);
     persistLocalReportsSafely(list);
@@ -654,6 +872,7 @@ export const FieldDocStorageEngine = {
         parentBatch.delete(parentRef);
         await parentBatch.commit();
       } catch (error) {
+        selfDeletedIds.delete(targetId);
         handleFirestoreError(error, OperationType.DELETE, reportPath);
       }
     }

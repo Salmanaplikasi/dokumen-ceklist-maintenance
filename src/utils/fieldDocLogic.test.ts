@@ -277,4 +277,45 @@ test('clampFieldDocReportForCloud preserves 12-slot team report with team_ devic
   assert.equal(clamped.slots.length, 12);
 });
 
+test('mergeLocalAndCloudReports prunes remotely deleted synced reports while preserving local-only reports', () => {
+  const localOnly = {
+    ...createFreshFieldDocReport({ title: 'Draft Offline Lokal', author: 'Salman' }),
+    id: 'rep_local_only',
+    updated: 1000,
+    syncStatus: 'local-only' as const,
+  };
+  const syncedDeletedRemotely = {
+    ...createFreshFieldDocReport({ title: 'Sudah Dihapus User Lain', author: 'Budi' }),
+    id: 'rep_deleted_remotely',
+    updated: 2000,
+    syncStatus: 'synced' as const,
+  };
+  const syncedStillPresent = {
+    ...createFreshFieldDocReport({ title: 'Versi Lama', author: 'Salman' }),
+    id: 'rep_active',
+    updated: 2000,
+    syncStatus: 'synced' as const,
+  };
+  const cloudUpdated = {
+    ...createFreshFieldDocReport({ title: 'Diedit User Lain', author: 'Budi' }),
+    id: 'rep_active',
+    updated: 5000,
+    slots: [{ img: 'data:image/jpeg;base64,UPDATED', desc: 'Baru dari tim' }],
+    syncStatus: 'synced' as const,
+  };
+
+  const merged = mergeLocalAndCloudReports(
+    [localOnly, syncedDeletedRemotely, syncedStillPresent],
+    [cloudUpdated],
+    { pruneDeletedSynced: true }
+  );
+
+  assert.equal(merged.length, 2);
+  assert.ok(merged.some((r) => r.id === 'rep_local_only'));
+  assert.equal(merged.some((r) => r.id === 'rep_deleted_remotely'), false);
+  const updatedRow = merged.find((r) => r.id === 'rep_active');
+  assert.equal(updatedRow?.title, 'Diedit User Lain');
+  assert.equal(updatedRow?.slots[0]?.desc, 'Baru dari tim');
+});
+
 

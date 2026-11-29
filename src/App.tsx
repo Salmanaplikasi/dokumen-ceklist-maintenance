@@ -56,6 +56,7 @@ import {
   getSanitizedLocalReports,
   initOnlineFirebaseSync,
   loadReportWithSlots,
+  refreshTeamArchiveFromServer,
   stopOnlineFirebaseSync,
   syncLocalArchiveToCloud,
 } from './utils/fieldDocStorage';
@@ -194,6 +195,8 @@ export default function App() {
   const activeDraftIdRef = useRef<string | null>(fieldDocReport.id);
   const autoSaveTimerRef = useRef<number | null>(null);
   const deletedReportIdsRef = useRef<Set<string>>(new Set());
+  const skipNextAutoSaveRef = useRef<boolean>(false);
+  const lastSyncedUpdatedRef = useRef<Map<string, number>>(new Map());
 
   const showToast = useCallback((message: string, isError = false) => {
     setToastState({ message, isError });
@@ -243,6 +246,11 @@ export default function App() {
       // Ignore
     }
 
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      return;
+    }
+
     if (!fieldDocReport.title.trim()) return;
     if (fieldDocReport.id) {
       activeDraftIdRef.current = fieldDocReport.id;
@@ -267,10 +275,15 @@ export default function App() {
           if (deletedReportIdsRef.current.has(String(saved.id))) {
             return;
           }
+          if (saved.id && typeof saved.updated === 'number') {
+            lastSyncedUpdatedRef.current.set(String(saved.id), saved.updated);
+          }
           activeDraftIdRef.current = saved.id;
-          setFieldDocReport((prev) =>
-            prev.id === saved.id ? prev : { ...prev, id: saved.id }
-          );
+          setFieldDocReport((prev) => {
+            if (prev.id === saved.id) return prev;
+            skipNextAutoSaveRef.current = true;
+            return { ...prev, id: saved.id };
+          });
           setArchiveReports(FieldDocStorageEngine.getReports());
         })
         .catch(() => {
@@ -290,6 +303,8 @@ export default function App() {
   useEffect(() => {
     const startOnlineSync = () => {
       initOnlineFirebaseSync({
+        getActiveOpenReportId: () =>
+          activeDraftIdRef.current || latestReportRef.current.id || null,
         onReportsMerged: (mergedList) => {
           setArchiveReports(mergedList);
         },
@@ -301,6 +316,54 @@ export default function App() {
           showToast(
             `${uploadedCount} arsip lokal otomatis disinkronkan ke Arsip Tim Online.`
           );
+        },
+        onRemoteReportUpdated: (remoteReport) => {
+          const remoteId = String(remoteReport.id || '');
+          if (!remoteId) return;
+          const currentOpenId = String(
+            activeDraftIdRef.current || latestReportRef.current.id || ''
+          );
+          if (currentOpenId !== remoteId) return;
+          if (autoSaveTimerRef.current !== null) return;
+
+          const currentKnownUpdated = Math.max(
+            latestReportRef.current.updated || 0,
+            lastSyncedUpdatedRef.current.get(remoteId) || 0
+          );
+          if ((remoteReport.updated || 0) <= currentKnownUpdated) return;
+
+          lastSyncedUpdatedRef.current.set(remoteId, remoteReport.updated || 0);
+          skipNextAutoSaveRef.current = true;
+          activeDraftIdRef.current = remoteId;
+          setFieldDocReport(JSON.parse(JSON.stringify(remoteReport)) as FieldDocReport);
+          showToast(`Laporan "${remoteReport.title || 'Tanpa Judul'}" diperbarui oleh tim.`);
+        },
+        onRemoteReportDeleted: (deletedItems) => {
+          const currentOpenId = String(
+            activeDraftIdRef.current || latestReportRef.current.id || ''
+          );
+          let closedOpenDraftTitle: string | null = null;
+          for (const item of deletedItems) {
+            deletedReportIdsRef.current.add(item.id);
+            if (currentOpenId && currentOpenId === item.id) {
+              closedOpenDraftTitle = item.title;
+            }
+          }
+          if (closedOpenDraftTitle !== null) {
+            if (autoSaveTimerRef.current !== null) {
+              window.clearTimeout(autoSaveTimerRef.current);
+              autoSaveTimerRef.current = null;
+            }
+            activeDraftIdRef.current = null;
+            setFieldDocReport(loadInitialFieldDocReport());
+            showToast(
+              `Laporan "${closedOpenDraftTitle}" telah dihapus oleh anggota tim lain.`
+            );
+          } else if (deletedItems.length > 0) {
+            showToast(
+              `${deletedItems.length} laporan dihapus dari Arsip Tim oleh anggota lain.`
+            );
+          }
         },
         onError: (msg) => {
           showToast(msg, true);
@@ -784,7 +847,11 @@ export default function App() {
     setBusyFieldDocExport(true);
     try {
       const saved = await FieldDocStorageEngine.saveReport(reportToSave);
+      if (saved.id && typeof saved.updated === 'number') {
+        lastSyncedUpdatedRef.current.set(String(saved.id), saved.updated);
+      }
       activeDraftIdRef.current = saved.id;
+      skipNextAutoSaveRef.current = true;
       setFieldDocReport(saved);
       setArchiveReports(FieldDocStorageEngine.getReports());
       if (saved.syncStatus === 'synced') {
@@ -822,7 +889,11 @@ export default function App() {
       setBusyFieldDocExport(true);
       try {
         const saved = await FieldDocStorageEngine.saveReport(reportToSave);
+        if (saved.id && typeof saved.updated === 'number') {
+          lastSyncedUpdatedRef.current.set(String(saved.id), saved.updated);
+        }
         activeDraftIdRef.current = saved.id;
+        skipNextAutoSaveRef.current = true;
         setFieldDocReport(saved);
         setArchiveReports(FieldDocStorageEngine.getReports());
         const filename = await exportFieldDocFile(saved, kind);
@@ -848,7 +919,11 @@ export default function App() {
       try {
         const hydrated = await loadReportWithSlots(item);
         const cloned: FieldDocReport = JSON.parse(JSON.stringify(hydrated));
+        if (cloned.id && typeof cloned.updated === 'number') {
+          lastSyncedUpdatedRef.current.set(String(cloned.id), cloned.updated);
+        }
         activeDraftIdRef.current = cloned.id;
+        skipNextAutoSaveRef.current = true;
         setFieldDocReport({
           ...cloned,
           org: cloned.org || DEFAULT_FIELDDOC_ORG,
@@ -862,7 +937,11 @@ export default function App() {
       } catch {
         showToast('Gagal memuat foto arsip online, membuka data cache lokal.', true);
         const cloned: FieldDocReport = JSON.parse(JSON.stringify(item));
+        if (cloned.id && typeof cloned.updated === 'number') {
+          lastSyncedUpdatedRef.current.set(String(cloned.id), cloned.updated);
+        }
         activeDraftIdRef.current = cloned.id;
+        skipNextAutoSaveRef.current = true;
         setFieldDocReport(cloned);
         setActiveModule('fielddoc');
       } finally {
@@ -944,6 +1023,7 @@ export default function App() {
     setSyncBusy(true);
     try {
       const { uploadedCount, failedCount } = await syncLocalArchiveToCloud();
+      await refreshTeamArchiveFromServer();
       setArchiveReports(FieldDocStorageEngine.getReports());
       if (uploadedCount > 0) {
         showToast(`${uploadedCount} arsip lokal berhasil diunggah ke Arsip Online Tim.`);
@@ -953,7 +1033,7 @@ export default function App() {
           true
         );
       } else {
-        showToast('Seluruh arsip sudah tersinkronisasi online.');
+        showToast('Arsip Tim berhasil disegarkan & tersinkronisasi online.');
       }
     } finally {
       setSyncBusy(false);

@@ -354,36 +354,54 @@ export function estimateWrappedLineCount(
   return Math.max(1, lines.length);
 }
 
+export interface MergeReportsOptions {
+  pruneDeletedSynced?: boolean;
+  deletedIds?: ReadonlySet<string>;
+}
+
 /**
- * Merges locally archived reports with cloud reports non-destructively:
+ * Merges locally archived reports with cloud reports:
  * - Never drops unsynced local-only reports so existing local Arsip Tim stays intact.
+ * - Prunes previously synced reports that were deleted from cloud by another user when pruneDeletedSynced is true.
  * - Preserves locally cached photo slots if cloud summary metadata has not yet hydrated subcollection slots.
  * - Keeps the newest version when both local and cloud have the same report ID.
  */
 export function mergeLocalAndCloudReports(
   localReports: FieldDocReport[],
-  cloudReports: FieldDocReport[]
+  cloudReports: FieldDocReport[],
+  options?: MergeReportsOptions
 ): FieldDocReport[] {
   const byId = new Map<string, FieldDocReport>();
+  const pruneDeletedSynced = Boolean(options?.pruneDeletedSynced);
+  const deletedIds = options?.deletedIds;
+  const cloudIdSet = new Set(
+    cloudReports.filter((c) => Boolean(c.id)).map((c) => String(c.id))
+  );
 
   for (const local of localReports) {
     if (!local.id) continue;
-    byId.set(String(local.id), {
+    const id = String(local.id);
+    const status = local.syncStatus ?? 'local-only';
+    if (deletedIds?.has(id)) continue;
+    if (pruneDeletedSynced && status === 'synced' && !cloudIdSet.has(id)) {
+      continue;
+    }
+    byId.set(id, {
       ...local,
-      id: String(local.id),
-      syncStatus: local.syncStatus ?? 'local-only',
+      id,
+      syncStatus: status,
     });
   }
 
   for (const cloud of cloudReports) {
     if (!cloud.id) continue;
     const id = String(cloud.id);
+    if (deletedIds?.has(id)) continue;
     const existing = byId.get(id);
     const cloudSlots = Array.isArray(cloud.slots) ? cloud.slots : [];
     const existingSlots = existing && Array.isArray(existing.slots) ? existing.slots : [];
 
     const cloudHasImages = cloudSlots.some((s) => Boolean(s.img));
-    const existingHasImages = existingSlots.some((s) => Boolean(s.img));
 
     const resolvedSlots =
       cloudHasImages || existingSlots.length === 0

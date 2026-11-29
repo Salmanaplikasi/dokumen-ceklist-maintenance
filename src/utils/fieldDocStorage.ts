@@ -32,7 +32,7 @@ import {
   mergeLocalAndCloudReports,
   normalizeLegacyFieldDocDefaults,
   sanitizeLocalReports,
-  todayIso,
+  todayEnglishDate,
 } from './fieldDocLogic.ts';
 import { compressDataUrlForCloud } from './fieldDocWatermark.ts';
 import {
@@ -495,7 +495,7 @@ function mapCloudDocSnapToReport(
         : DEFAULT_FIELDDOC_ORG,
     site: typeof data.site === 'string' ? data.site : '',
     title: typeof data.title === 'string' ? data.title : 'Untitled Report',
-    date: typeof data.date === 'string' && data.date ? data.date : todayIso(),
+    date: typeof data.date === 'string' && data.date ? data.date : todayEnglishDate(),
     wmOn: data.wmOn === undefined ? true : Boolean(data.wmOn),
     wmLoc: typeof data.wmLoc === 'string' ? data.wmLoc : '',
     wmGps: typeof data.wmGps === 'string' ? data.wmGps : '',

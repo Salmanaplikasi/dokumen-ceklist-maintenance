@@ -10,10 +10,13 @@ import {
   formatEnglishDate,
   formatEnglishFullDay,
   mergeLocalAndCloudReports,
+  normalizeEnglishDateText,
   normalizeLegacyFieldDocDefaults,
   parseCloudAutoConnectParam,
   sanitizeFieldDocFilename,
   sanitizeLocalReports,
+  toIsoDateIfValid,
+  todayEnglishDate,
   wrapCanvasLines,
 } from './fieldDocLogic.ts';
 import {
@@ -41,11 +44,23 @@ test('filterAssetItems supports multi-token search and manual fallback tracking'
   assert.ok(matches.every((m) => m.l.includes('chwp') && m.l.includes('chiller')));
 });
 
-test('English date formatters render ISO dates in English and preserve manual multi-day date text verbatim', () => {
+test('English date formatters render ISO dates in word months, round-trip calendar values, and preserve multi-day ranges', () => {
   assert.equal(formatEnglishDate('2026-11-26'), 'November 26, 2026');
   assert.equal(formatEnglishFullDay('2026-11-26'), 'Thursday, November 26, 2026');
-  assert.equal(formatEnglishDate('Nov 11 - Nov 13, 2026'), 'Nov 11 - Nov 13, 2026');
-  assert.equal(formatEnglishFullDay('Nov 11 - Nov 13, 2026'), 'Nov 11 - Nov 13, 2026');
+  assert.equal(formatEnglishFullDay('November 26, 2026'), 'Thursday, November 26, 2026');
+  assert.equal(toIsoDateIfValid('November 26, 2026'), '2026-11-26');
+  assert.equal(toIsoDateIfValid('26 November 2026'), '2026-11-26');
+  assert.equal(toIsoDateIfValid('November 11 - November 13, 2026'), '');
+  assert.equal(normalizeEnglishDateText('2026-11-11'), 'November 11, 2026');
+  assert.equal(normalizeEnglishDateText('November 11 - November 13, 2026'), 'November 11 - November 13, 2026');
+  assert.match(todayEnglishDate(), /^[A-Za-z]+ \d{1,2}, \d{4}$/);
+  assert.equal(formatEnglishDate('November 11 - November 13, 2026'), 'November 11 - November 13, 2026');
+  assert.equal(formatEnglishFullDay('November 11 - November 13, 2026'), 'November 11 - November 13, 2026');
+
+  const fresh = createFreshFieldDocReport();
+  assert.match(fresh.date, /^[A-Za-z]+ \d{1,2}, \d{4}$/);
+  const legacyIso = normalizeLegacyFieldDocDefaults(createFreshFieldDocReport({ date: '2026-11-11' }));
+  assert.equal(legacyIso.date, 'November 11, 2026');
 });
 
 test('sanitizeFieldDocFilename normalizes title, multi-day date ranges, and extension safely', () => {

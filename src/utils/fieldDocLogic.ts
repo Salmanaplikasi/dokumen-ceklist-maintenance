@@ -60,6 +60,58 @@ function parseStrictIsoDate(isoDate: string): [number, number, number] | null {
   return [y, m, d];
 }
 
+export function todayEnglishDate(): string {
+  return formatEnglishDate(todayIso());
+}
+
+function findEnglishMonthIndex(monthToken: string): number {
+  const lower = monthToken.trim().toLowerCase();
+  if (!lower) return -1;
+  return FIELDDOC_MONTHS.findIndex((m) => {
+    const ml = m.toLowerCase();
+    return ml === lower || (lower.length === 3 && ml.startsWith(lower)) || (lower === 'sept' && ml === 'september');
+  });
+}
+
+export function toIsoDateIfValid(dateStr: string): string {
+  const trimmed = (dateStr || '').trim();
+  if (!trimmed) return '';
+  if (parseStrictIsoDate(trimmed)) return trimmed;
+
+  const mdy = /^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/.exec(trimmed);
+  if (mdy) {
+    const mIdx = findEnglishMonthIndex(mdy[1]);
+    const day = Number(mdy[2]);
+    const year = Number(mdy[3]);
+    if (mIdx >= 0) {
+      const candidate = `${year}-${String(mIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (parseStrictIsoDate(candidate)) return candidate;
+    }
+  }
+
+  const dmy = /^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/.exec(trimmed);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const mIdx = findEnglishMonthIndex(dmy[2]);
+    const year = Number(dmy[3]);
+    if (mIdx >= 0) {
+      const candidate = `${year}-${String(mIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (parseStrictIsoDate(candidate)) return candidate;
+    }
+  }
+
+  return '';
+}
+
+export function normalizeEnglishDateText(dateStr: string): string {
+  const trimmed = (dateStr || '').trim();
+  if (!trimmed) return todayEnglishDate();
+  if (parseStrictIsoDate(trimmed)) {
+    return formatEnglishDate(trimmed);
+  }
+  return trimmed;
+}
+
 export function formatEnglishDate(dateStr: string): string {
   const trimmed = (dateStr || '').trim();
   if (!trimmed) return '';
@@ -72,7 +124,8 @@ export function formatEnglishDate(dateStr: string): string {
 export function formatEnglishFullDay(dateStr: string): string {
   const trimmed = (dateStr || '').trim();
   if (!trimmed) return '';
-  const parsed = parseStrictIsoDate(trimmed);
+  const iso = toIsoDateIfValid(trimmed);
+  const parsed = iso ? parseStrictIsoDate(iso) : null;
   if (!parsed) return trimmed;
   const [y, m, d] = parsed;
   const dtObj = new Date(y, m - 1, d);
@@ -86,12 +139,14 @@ export function normalizeLegacyFieldDocDefaults(report: FieldDocReport): FieldDo
   const rawOrg = (report.org || '').trim();
   const rawLoc = (report.wmLoc || '').trim();
   const rawRole = (report.email || '').trim();
+  const rawDate = (report.date || '').trim();
   return {
     ...report,
     org:
       !rawOrg || rawOrg === LEGACY_DEFAULT_FIELDDOC_ORG
         ? DEFAULT_FIELDDOC_ORG
         : report.org,
+    date: rawDate ? normalizeEnglishDateText(rawDate) : todayEnglishDate(),
     wmLoc:
       rawLoc === LEGACY_DEFAULT_FIELDDOC_LOC
         ? DEFAULT_FIELDDOC_LOC
@@ -196,7 +251,7 @@ export function createFreshFieldDocReport(opts?: {
     org,
     site: opts?.site ?? '',
     title: opts?.title ?? '',
-    date: opts?.date ?? todayIso(),
+    date: opts?.date ? normalizeEnglishDateText(opts.date) : todayEnglishDate(),
     wmOn: true,
     wmLoc,
     wmGps: opts?.wmGps || '',
@@ -285,7 +340,10 @@ export function sanitizeLocalReports(rawJson: string | null): {
           : DEFAULT_FIELDDOC_ORG,
       site: typeof item.site === 'string' ? item.site : '',
       title: typeof item.title === 'string' ? item.title : '',
-      date: typeof item.date === 'string' && item.date.trim() ? item.date : todayIso(),
+      date:
+        typeof item.date === 'string' && item.date.trim()
+          ? normalizeEnglishDateText(item.date)
+          : todayEnglishDate(),
       wmOn: item.wmOn === undefined ? true : Boolean(item.wmOn),
       wmLoc:
         typeof item.wmLoc === 'string' &&
@@ -568,7 +626,7 @@ export function clampFieldDocReportForCloud(
     title:
       (normalized.title || 'Work Documentation Report').trim().slice(0, 250) ||
       'Work Documentation Report',
-    date: (normalized.date || todayIso()).trim().slice(0, 80) || todayIso(),
+    date: (normalized.date || todayEnglishDate()).trim().slice(0, 80) || todayEnglishDate(),
     wmOn: Boolean(normalized.wmOn),
     wmLoc: String(normalized.wmLoc || '').slice(0, 200),
     wmGps: String(normalized.wmGps || '').slice(0, 160),

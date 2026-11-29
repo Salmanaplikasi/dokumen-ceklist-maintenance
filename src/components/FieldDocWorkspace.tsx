@@ -32,7 +32,10 @@ import type {
 import {
   buildItemsList,
   filterAssetItems,
+  formatEnglishDate,
   formatEnglishFullDay,
+  normalizeEnglishDateText,
+  toIsoDateIfValid,
 } from '../utils/fieldDocLogic.ts';
 import {
   getLastKnownOnlinePos,
@@ -372,7 +375,13 @@ export function FieldDocWorkspace({
                               date: e.target.value.slice(0, 80),
                             }))
                           }
-                          placeholder="e.g. Nov 11 - Nov 13, 2026"
+                          onBlur={(e) => {
+                            const normalized = normalizeEnglishDateText(e.target.value).slice(0, 80);
+                            if (normalized !== e.target.value) {
+                              onUpdateReport((prev) => ({ ...prev, date: normalized }));
+                            }
+                          }}
+                          placeholder="e.g. November 11 - November 13, 2026"
                           className="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
                         <div className="relative shrink-0">
@@ -380,13 +389,13 @@ export function FieldDocWorkspace({
                             ref={datePickerRef}
                             type="date"
                             aria-label="Pick execution date from calendar"
-                            value={/^\d{4}-\d{2}-\d{2}$/.test(report.date.trim()) ? report.date.trim() : ''}
+                            value={toIsoDateIfValid(report.date)}
                             onChange={(e) => {
                               const picked = e.target.value;
                               if (!picked) return;
                               onUpdateReport((prev) => ({
                                 ...prev,
-                                date: picked,
+                                date: formatEnglishDate(picked),
                               }));
                             }}
                             className="sr-only"

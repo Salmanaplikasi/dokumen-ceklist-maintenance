@@ -54,7 +54,7 @@ import {
   createFreshFieldDocReport,
   generateFieldDocId,
   normalizeLegacyFieldDocDefaults,
-  todayIso,
+  todayEnglishDate,
 } from './utils/fieldDocLogic';
 import {
   FieldDocStorageEngine,
@@ -132,7 +132,7 @@ function loadInitialFieldDocReport(): FieldDocReport {
     wmGps: typeof window !== 'undefined' ? getInitialGpsString() : '',
     author: readLocalPref(FDOC_KEYS.engineerName, 'M. Salman. A'),
     email: readLocalPref(FDOC_KEYS.engineerEmail, DEFAULT_FIELDDOC_ROLE),
-    date: todayIso(),
+    date: todayEnglishDate(),
   });
 }
 

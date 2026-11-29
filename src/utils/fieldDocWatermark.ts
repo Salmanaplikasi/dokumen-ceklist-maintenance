@@ -1,10 +1,9 @@
 import type { CachedGpsPosition, FieldDocReport } from '../types/fielddoc.ts';
 import {
   FDOC_KEYS,
-  formatEnglishDate,
   formatEnglishFullDay,
   nowTimeStr,
-  todayIso,
+  todayEnglishDate,
   wrapCanvasLines,
 } from './fieldDocLogic.ts';
 
@@ -34,7 +33,7 @@ export function saveLastKnownOnlinePos(
     acc,
     addr: addr || '',
     formatted,
-    savedAt: `${nowTimeStr()} (${formatEnglishDate(todayIso())})`,
+    savedAt: `${nowTimeStr()} (${todayEnglishDate()})`,
   };
   try {
     window.localStorage.setItem(FDOC_KEYS.lastOnlinePos, JSON.stringify(payload));
@@ -79,7 +78,7 @@ export function drawConotaWatermark(
   const lineH = Math.round(fSub * 1.38);
 
   const locName = (state.wmLoc || state.title || 'Documentation Location').trim();
-  const dateStr = `${formatEnglishFullDay(state.date || todayIso())}  •  ${nowTimeStr()}`;
+  const dateStr = `${formatEnglishFullDay(state.date || todayEnglishDate())}  •  ${nowTimeStr()}`;
 
   let gpsStr = (state.wmGps || '').trim();
   if (!gpsStr) {

@@ -426,17 +426,15 @@ export async function syncLocalArchiveToCloud(
 export async function loadReportWithSlots(
   report: FieldDocReport
 ): Promise<FieldDocReport> {
-  if (!db || !navigator.onLine || !report.id) {
+  if (!db || !report.id) {
     return report;
   }
 
   const slotsPath = `${REPORTS_COLLECTION}/${report.id}/slots`;
   try {
-    const q = query(
-      collection(db, REPORTS_COLLECTION, report.id, 'slots'),
-      where('visibility', '==', report.visibility || 'team')
+    const snap = await getDocs(
+      collection(db, REPORTS_COLLECTION, report.id, 'slots')
     );
-    const snap = await getDocs(q);
     if (snap.empty) {
       return report;
     }
@@ -451,19 +449,14 @@ export async function loadReportWithSlots(
 
     const hydrated: FieldDocReport = {
       ...report,
-      slots: fetchedSlots.length > 0 ? fetchedSlots : [createBlankSlot()],
+      slots: fetchedSlots.length > 0 ? fetchedSlots : (report.slots?.length ? report.slots : [createBlankSlot()]),
       syncStatus: 'synced',
     };
-
-    const localList = getSanitizedLocalReports();
-    const idx = localList.findIndex((x) => String(x.id) === String(hydrated.id));
-    if (idx >= 0) localList[idx] = hydrated;
-    else localList.unshift(hydrated);
-    persistLocalReportsSafely(localList);
 
     return hydrated;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, slotsPath);
+    return report;
   }
 }
 

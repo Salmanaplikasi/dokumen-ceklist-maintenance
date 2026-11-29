@@ -59,8 +59,18 @@ import {
 import {
   blobToDataUrl,
   getLastKnownOnlinePos,
+  renderFramedPhotoWithWatermark,
+  stripConotaWatermarkFromDataUrl,
 } from '../utils/fieldDocWatermark.ts';
 import { FieldDocPhotoCropModal } from './FieldDocPhotoCropModal.tsx';
+
+type CachedSlotSource = {
+  src: string;
+  transform: PhotoFrameTransform;
+  watermark: boolean;
+  restoreOnEnable?: boolean;
+  restoreFromBaked?: boolean;
+};
 
 interface FieldDocWorkspaceProps {
   report: FieldDocReport;
@@ -128,11 +138,11 @@ export function FieldDocWorkspace({
   const sourceModeRef = useRef<PhotoInputSource>('gallery');
   const reportRef = useRef(report);
   reportRef.current = report;
-  const rawSourcesRef = useRef<
-    Map<number, { src: string; transform: PhotoFrameTransform; watermark: boolean }>
-  >(new Map());
+  const rawSourcesRef = useRef<Map<number, CachedSlotSource>>(new Map());
   const cropEditorOpenRef = useRef(false);
   cropEditorOpenRef.current = Boolean(cropEditor);
+  const autoCleanKeyRef = useRef('');
+  const strippingRef = useRef(false);
 
   const allItems = useMemo(() => buildItemsList(report.site), [report.site]);
   const { matches: filteredAssets, overflowCount } = useMemo(
@@ -195,12 +205,13 @@ export function FieldDocWorkspace({
     const slot = report.slots[slotIdx];
     if (!slot?.img) return;
     const cachedRaw = rawSourcesRef.current.get(slotIdx);
+    const useCached = Boolean(cachedRaw && (!cachedRaw.restoreFromBaked || report.wmOn));
     setCropEditor({
       slotIndex: slotIdx,
-      sourceUrl: cachedRaw?.src || slot.img,
-      transform: cachedRaw?.transform || DEFAULT_PHOTO_TRANSFORM,
+      sourceUrl: useCached && cachedRaw ? cachedRaw.src : slot.img,
+      transform: useCached && cachedRaw ? cachedRaw.transform : DEFAULT_PHOTO_TRANSFORM,
       appendOnSave: false,
-      defaultWatermark: cachedRaw ? cachedRaw.watermark : false,
+      defaultWatermark: useCached && cachedRaw ? cachedRaw.watermark : false,
       successToast: `Updated photo framing in DOC #${String(slotIdx + 1).padStart(2, '0')}.`,
     });
   };
@@ -240,11 +251,142 @@ export function FieldDocWorkspace({
     );
   };
 
+  const stripWatermarksFromCurrentReport = useCallback(
+    async (silentIfNone: boolean) => {
+      if (strippingRef.current) return;
+      strippingRef.current = true;
+      try {
+        const snapshot = reportRef.current;
+        const updates: Array<{ index: number; prevImg: string; nextImg: string }> = [];
+
+        for (let i = 0; i < snapshot.slots.length; i += 1) {
+          const slot = snapshot.slots[i];
+          if (!slot?.img) continue;
+
+          const cached = rawSourcesRef.current.get(i);
+          if (cached) {
+            if (cached.watermark && !cached.restoreFromBaked) {
+              const cleanImg = await renderFramedPhotoWithWatermark(
+                cached.src,
+                { ...snapshot, wmOn: false },
+                cached.transform
+              );
+              rawSourcesRef.current.set(i, {
+                ...cached,
+                watermark: false,
+                restoreOnEnable: true,
+              });
+              if (cleanImg !== slot.img) {
+                updates.push({ index: i, prevImg: slot.img, nextImg: cleanImg });
+              }
+            }
+            continue;
+          }
+
+          const stripped = await stripConotaWatermarkFromDataUrl(slot.img);
+          if (stripped.changed) {
+            rawSourcesRef.current.set(i, {
+              src: slot.img,
+              transform: DEFAULT_PHOTO_TRANSFORM,
+              watermark: true,
+              restoreFromBaked: true,
+            });
+            updates.push({ index: i, prevImg: slot.img, nextImg: stripped.dataUrl });
+          }
+        }
+
+        if (updates.length > 0) {
+          onUpdateReport((prev) => {
+            const nextSlots = [...prev.slots];
+            let applied = false;
+            updates.forEach(({ index, prevImg, nextImg }) => {
+              if (nextSlots[index] && nextSlots[index].img === prevImg) {
+                nextSlots[index] = { ...nextSlots[index], img: nextImg };
+                applied = true;
+              }
+            });
+            return applied ? { ...prev, wmOn: false, slots: nextSlots } : prev;
+          });
+          onToast(`Removed Conota watermark from ${updates.length} photo(s).`);
+        } else if (!silentIfNone) {
+          onToast('Location watermark disabled.');
+        }
+      } finally {
+        strippingRef.current = false;
+      }
+    },
+    [onToast, onUpdateReport]
+  );
+
+  const handleToggleReportWatermark = useCallback(
+    async (nextWmOn: boolean) => {
+      onUpdateReport((prev) => ({ ...prev, wmOn: nextWmOn }));
+
+      if (!nextWmOn) {
+        await stripWatermarksFromCurrentReport(false);
+        return;
+      }
+
+      const snapshot = reportRef.current;
+      const updates: Array<{ index: number; prevImg: string; nextImg: string }> = [];
+      for (let i = 0; i < snapshot.slots.length; i += 1) {
+        const slot = snapshot.slots[i];
+        const cached = rawSourcesRef.current.get(i);
+        if (!slot?.img || !cached) continue;
+
+        if (cached.restoreFromBaked) {
+          rawSourcesRef.current.set(i, {
+            ...cached,
+            watermark: true,
+            restoreFromBaked: false,
+          });
+          updates.push({ index: i, prevImg: slot.img, nextImg: cached.src });
+        } else if (cached.restoreOnEnable) {
+          const stampedImg = await renderFramedPhotoWithWatermark(
+            cached.src,
+            { ...snapshot, wmOn: true },
+            cached.transform
+          );
+          rawSourcesRef.current.set(i, {
+            ...cached,
+            watermark: true,
+            restoreOnEnable: false,
+          });
+          updates.push({ index: i, prevImg: slot.img, nextImg: stampedImg });
+        }
+      }
+
+      if (updates.length > 0) {
+        onUpdateReport((prev) => {
+          const nextSlots = [...prev.slots];
+          updates.forEach(({ index, prevImg, nextImg }) => {
+            if (nextSlots[index] && nextSlots[index].img === prevImg) {
+              nextSlots[index] = { ...nextSlots[index], img: nextImg };
+            }
+          });
+          return { ...prev, wmOn: true, slots: nextSlots };
+        });
+      }
+    },
+    [onUpdateReport, stripWatermarksFromCurrentReport]
+  );
+
+  useEffect(() => {
+    if (report.wmOn) {
+      autoCleanKeyRef.current = '';
+      return;
+    }
+    const filledSig = report.slots
+      .map((s) => (s.img ? `${s.img.length}:${s.img.slice(0, 32)}` : ''))
+      .join('|');
+    const key = `${report.id || 'draft'}::${filledSig}`;
+    if (autoCleanKeyRef.current === key) return;
+    autoCleanKeyRef.current = key;
+    void stripWatermarksFromCurrentReport(true);
+  }, [report.id, report.wmOn, report.slots, stripWatermarksFromCurrentReport]);
+
   const handleRemoveSlotWithCache = (globalIdx: number) => {
-    const nextMap = new Map<
-      number,
-      { src: string; transform: PhotoFrameTransform; watermark: boolean }
-    >();
+    const nextMap = new Map<number, CachedSlotSource>();
     rawSourcesRef.current.forEach((val, key) => {
       if (key < globalIdx) nextMap.set(key, val);
       else if (key > globalIdx) nextMap.set(key - 1, val);
@@ -260,6 +402,7 @@ export function FieldDocWorkspace({
 
   const handleResetWithCache = () => {
     rawSourcesRef.current.clear();
+    autoCleanKeyRef.current = '';
     setCropEditor(null);
     onResetWorkspace();
   };
@@ -860,9 +1003,7 @@ export function FieldDocWorkspace({
                         <input
                           type="checkbox"
                           checked={report.wmOn}
-                          onChange={(e) =>
-                            onUpdateReport((prev) => ({ ...prev, wmOn: e.target.checked }))
-                          }
+                          onChange={(e) => void handleToggleReportWatermark(e.target.checked)}
                           className="w-4 h-4 accent-blue-700 rounded"
                         />
                         <span className="text-sm font-bold text-blue-900 inline-flex items-center gap-1.5">

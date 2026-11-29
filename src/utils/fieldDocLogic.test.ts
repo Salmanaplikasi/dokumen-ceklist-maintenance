@@ -7,6 +7,7 @@ import {
   clampFieldDocReportForCloud,
   computePhotoFrameRect,
   createFreshFieldDocReport,
+  detectConotaWatermarkCutY,
   extractImageFromClipboardLike,
   filterArchiveReports,
   filterAssetItems,
@@ -541,6 +542,37 @@ test('extractImageFromClipboardLike handles dropped files with empty MIME type s
 
   const jpgDropped = Object.assign(new Blob(['jpg'], { type: '' }), { name: 'panel.JPG' });
   assert.equal(extractImageFromClipboardLike(null, [jpgDropped]), jpgDropped);
+});
+
+test('detectConotaWatermarkCutY identifies baked Conota amber-bar + slate band and ignores clean photos', () => {
+  const w = 800;
+  const h = 600;
+
+  // Clean blue photo -> returns null
+  const cleanCut = detectConotaWatermarkCutY({
+    width: w,
+    height: h,
+    getPixel: () => [20, 140, 220, 255] as const,
+  });
+  assert.equal(cleanCut, null);
+
+  // Simulated Conota watermarked photo: dark gradient boxY=495..599, amber bar at x=20..24, y=505..588
+  const stampedCut = detectConotaWatermarkCutY({
+    width: w,
+    height: h,
+    getPixel: (x, y) => {
+      if (x >= 20 && x <= 24 && y >= 505 && y <= 588) {
+        return [245, 158, 11, 255] as const; // #f59e0b
+      }
+      if (y >= 490) {
+        return [18, 28, 48, 255] as const; // Dark slate gradient
+      }
+      return [120, 160, 190, 255] as const;
+    },
+  });
+  assert.ok(stampedCut !== null);
+  // Expect cut above boxY gradient lead (~469 <= 480)
+  assert.ok(stampedCut <= 475 && stampedCut >= 450, `Expected cut around 469, got ${stampedCut}`);
 });
 
 

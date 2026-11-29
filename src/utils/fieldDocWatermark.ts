@@ -4,6 +4,7 @@ import {
   FDOC_KEYS,
   type PhotoFrameTransform,
   computePhotoFrameRect,
+  detectConotaWatermarkCutY,
   formatEnglishDate,
   nowTimeStr,
   todayEnglishDate,
@@ -242,6 +243,69 @@ export async function shrinkPhotoWithWatermark(
   state: Pick<FieldDocReport, 'wmOn' | 'wmLoc' | 'title' | 'date' | 'wmGps' | 'author' | 'email'>
 ): Promise<string> {
   return renderFramedPhotoWithWatermark(file, state, DEFAULT_PHOTO_TRANSFORM);
+}
+
+/**
+ * Strips a previously baked Conota watermark strip from an existing data URL
+ * using top-anchored 4:3 framing above the detected gradient boundary.
+ */
+export async function stripConotaWatermarkFromDataUrl(src: string): Promise<{
+  changed: boolean;
+  dataUrl: string;
+}> {
+  if (!src || typeof document === 'undefined') {
+    return { changed: false, dataUrl: src };
+  }
+  try {
+    const img = await loadImg(src);
+    const w = img.naturalWidth || 800;
+    const h = img.naturalHeight || 600;
+    const probeCanvas = document.createElement('canvas');
+    probeCanvas.width = w;
+    probeCanvas.height = h;
+    const probeCtx = probeCanvas.getContext('2d');
+    if (!probeCtx) return { changed: false, dataUrl: src };
+
+    probeCtx.drawImage(img, 0, 0, w, h);
+    const rgba = probeCtx.getImageData(0, 0, w, h).data;
+    const cutY = detectConotaWatermarkCutY({
+      width: w,
+      height: h,
+      getPixel: (x, y) => {
+        const idx = (y * w + x) * 4;
+        return [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]] as const;
+      },
+    });
+    if (cutY === null) {
+      return { changed: false, dataUrl: src };
+    }
+
+    const outW = 800;
+    const outH = 600;
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    const outCtx = outCanvas.getContext('2d');
+    if (!outCtx) return { changed: false, dataUrl: src };
+
+    const cropH = Math.max(120, Math.min(h, cutY));
+    const cropW = Math.min(w, Math.round(cropH * (outW / outH)));
+    const cropX = Math.max(0, Math.round((w - cropW) / 2));
+
+    outCtx.fillStyle = '#0f172a';
+    outCtx.fillRect(0, 0, outW, outH);
+    outCtx.drawImage(probeCanvas, cropX, 0, cropW, cropH, 0, 0, outW, outH);
+
+    let dataUrl = outCanvas.toDataURL('image/jpeg', 0.8);
+    let quality = 0.7;
+    while (dataUrl.length > 430000 && quality >= 0.35) {
+      dataUrl = outCanvas.toDataURL('image/jpeg', quality);
+      quality -= 0.1;
+    }
+    return { changed: true, dataUrl };
+  } catch {
+    return { changed: false, dataUrl: src };
+  }
 }
 
 export async function compressDataUrlForCloud(

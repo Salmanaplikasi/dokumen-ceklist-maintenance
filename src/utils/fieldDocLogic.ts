@@ -897,4 +897,79 @@ export function computePhotoFrameRect(
   };
 }
 
+export interface RgbaPixelReader {
+  width: number;
+  height: number;
+  getPixel: (x: number, y: number) => readonly [number, number, number, number];
+}
+
+/**
+ * Detects the clean horizontal cut Y coordinate above a baked-in Conota watermark strip.
+ * Matches the deterministic #f59e0b amber vertical accent bar at x ≈ 2.5% width adjacent to the
+ * dark #0f172a gradient band in the bottom 48% of the photo. Returns null if not found.
+ */
+export function detectConotaWatermarkCutY(reader: RgbaPixelReader): number | null {
+  const { width: w, height: h } = reader;
+  if (w < 120 || h < 90) return null;
+
+  const barSearchXStart = Math.max(2, Math.floor(w * 0.02));
+  const barSearchXEnd = Math.min(w - 10, Math.ceil(w * 0.038));
+  const yMin = Math.floor(h * 0.52);
+  const yMax = h - 4;
+  const minRunHeight = Math.max(28, Math.round(h * 0.07));
+
+  const isAmberPixel = (r: number, g: number, b: number) =>
+    r >= 180 && g >= 100 && g <= 210 && b <= 85 && r - b >= 110;
+
+  const isDarkSlatePixel = (r: number, g: number, b: number) =>
+    r <= 105 && g <= 112 && b <= 130;
+
+  let bestBarTop: number | null = null;
+  let bestRunLen = 0;
+
+  for (let x = barSearchXStart; x <= barSearchXEnd; x += 1) {
+    let curStart = -1;
+    let curLen = 0;
+    let darkNeighborHits = 0;
+    const leftCheckX = Math.max(0, x - Math.max(4, Math.round(w * 0.01)));
+
+    for (let y = yMin; y <= yMax; y += 1) {
+      const [r, g, b] = reader.getPixel(x, y);
+      if (isAmberPixel(r, g, b)) {
+        if (curStart === -1) {
+          curStart = y;
+          curLen = 0;
+          darkNeighborHits = 0;
+        }
+        curLen += 1;
+        const [lr, lg, lb] = reader.getPixel(leftCheckX, y);
+        if (isDarkSlatePixel(lr, lg, lb)) {
+          darkNeighborHits += 1;
+        }
+      } else {
+        if (curLen >= minRunHeight && darkNeighborHits >= Math.floor(curLen * 0.45)) {
+          if (curLen > bestRunLen) {
+            bestRunLen = curLen;
+            bestBarTop = curStart;
+          }
+        }
+        curStart = -1;
+        curLen = 0;
+        darkNeighborHits = 0;
+      }
+    }
+    if (curLen >= minRunHeight && darkNeighborHits >= Math.floor(curLen * 0.45)) {
+      if (curLen > bestRunLen) {
+        bestRunLen = curLen;
+        bestBarTop = curStart;
+      }
+    }
+  }
+
+  if (bestBarTop === null) return null;
+
+  const gradientLead = Math.max(24, Math.round(h * 0.06));
+  return Math.max(Math.round(h * 0.45), bestBarTop - gradientLead);
+}
+
 

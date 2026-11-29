@@ -1231,6 +1231,7 @@ export function FieldDocWorkspace({
 
                       <textarea
                         rows={2}
+                        data-slot-index={globalIdx}
                         value={slot.desc}
                         onChange={(e) => {
                           const val = e.target.value;

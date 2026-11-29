@@ -838,15 +838,19 @@ export default function App() {
   const getLiveReportWithSyncedDescriptions = useCallback((): FieldDocReport => {
     const current = { ...fieldDocReport };
     if (typeof document !== 'undefined') {
-      const textareas = document.querySelectorAll('textarea[aria-label^="Photo description"]');
+      const textareas = document.querySelectorAll('textarea[data-slot-index]');
       if (textareas.length > 0 && current.slots && current.slots.length > 0) {
         const nextSlots = [...current.slots];
-        textareas.forEach((ta, idx) => {
-          if (idx < nextSlots.length && ta instanceof HTMLTextAreaElement) {
-            nextSlots[idx] = {
-              ...nextSlots[idx],
-              desc: ta.value,
-            };
+        textareas.forEach((ta) => {
+          if (ta instanceof HTMLTextAreaElement) {
+            const idxStr = ta.getAttribute('data-slot-index');
+            const idx = idxStr !== null ? parseInt(idxStr, 10) : -1;
+            if (idx >= 0 && idx < nextSlots.length) {
+              nextSlots[idx] = {
+                ...nextSlots[idx],
+                desc: ta.value,
+              };
+            }
           }
         });
         current.slots = nextSlots;

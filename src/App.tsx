@@ -48,6 +48,7 @@ import {
   FDOC_KEYS,
   createBlankSlot,
   createFreshFieldDocReport,
+  generateFieldDocId,
   todayIso,
 } from './utils/fieldDocLogic';
 import {
@@ -58,7 +59,6 @@ import {
   stopOnlineFirebaseSync,
   syncLocalArchiveToCloud,
 } from './utils/fieldDocStorage';
-import { signInWithGoogle, signOutGoogle } from './utils/firebaseClient';
 import { exportFieldDocFile } from './utils/fieldDocExport';
 import {
   fetchLiveGpsCoords,
@@ -174,7 +174,6 @@ export default function App() {
   const [offlineReady, setOfflineReady] = useState(false);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [busyFieldDocExport, setBusyFieldDocExport] = useState(false);
-  const [authBusy, setAuthBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [loadingArchiveId, setLoadingArchiveId] = useState<string | null>(null);
   const [isFieldDocProfileOpen, setIsFieldDocProfileOpen] = useState(false);
@@ -192,6 +191,9 @@ export default function App() {
 
   const latestReportRef = useRef(fieldDocReport);
   latestReportRef.current = fieldDocReport;
+  const activeDraftIdRef = useRef<string | null>(fieldDocReport.id);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const deletedReportIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((message: string, isError = false) => {
     setToastState({ message, isError });
@@ -242,9 +244,30 @@ export default function App() {
     }
 
     if (!fieldDocReport.title.trim()) return;
-    const timer = window.setTimeout(() => {
-      void FieldDocStorageEngine.saveReport(fieldDocReport)
+    if (fieldDocReport.id) {
+      activeDraftIdRef.current = fieldDocReport.id;
+    } else if (!activeDraftIdRef.current) {
+      activeDraftIdRef.current = generateFieldDocId();
+    }
+    const stableReport: FieldDocReport = fieldDocReport.id
+      ? fieldDocReport
+      : { ...fieldDocReport, id: activeDraftIdRef.current };
+
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      const targetId = String(stableReport.id || '');
+      if (targetId && deletedReportIdsRef.current.has(targetId)) {
+        return;
+      }
+      void FieldDocStorageEngine.saveReport(stableReport)
         .then((saved) => {
+          if (deletedReportIdsRef.current.has(String(saved.id))) {
+            return;
+          }
+          activeDraftIdRef.current = saved.id;
           setFieldDocReport((prev) =>
             prev.id === saved.id ? prev : { ...prev, id: saved.id }
           );
@@ -255,7 +278,12 @@ export default function App() {
         });
     }, 350);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
   }, [fieldDocReport]);
 
   // Initialize Built-In Online Firebase Sync & Online/Offline GPS handlers
@@ -708,6 +736,11 @@ export default function App() {
   );
 
   const resetFieldDocNow = useCallback(() => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    activeDraftIdRef.current = null;
     setFieldDocReport(loadInitialFieldDocReport());
     showToast('Lembar kerja FieldDoc telah di-reset.');
   }, [showToast]);
@@ -737,19 +770,27 @@ export default function App() {
       document.getElementById('fdoc-job-title')?.focus();
       return;
     }
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (!fieldDocReport.id && !activeDraftIdRef.current) {
+      activeDraftIdRef.current = generateFieldDocId();
+    }
+    const reportToSave: FieldDocReport = fieldDocReport.id
+      ? fieldDocReport
+      : { ...fieldDocReport, id: activeDraftIdRef.current };
+
     setBusyFieldDocExport(true);
     try {
-      const saved = await FieldDocStorageEngine.saveReport(fieldDocReport);
+      const saved = await FieldDocStorageEngine.saveReport(reportToSave);
+      activeDraftIdRef.current = saved.id;
       setFieldDocReport(saved);
       setArchiveReports(FieldDocStorageEngine.getReports());
       if (saved.syncStatus === 'synced') {
         showToast('Laporan tersimpan online ke Arsip Tim!');
       } else {
-        showToast(
-          cloudStatus.mode === 'auth-required'
-            ? 'Tersimpan di arsip lokal. Masuk Google agar tersimpan online untuk semua tim.'
-            : 'Laporan tersimpan aman di arsip lokal (akan sinkron saat online).'
-        );
+        showToast('Laporan tersimpan aman di arsip lokal (otomatis sinkron saat online).');
       }
     } catch {
       showToast('Gagal menyimpan laporan ke cloud, arsip lokal tetap aman.', true);
@@ -757,7 +798,7 @@ export default function App() {
     } finally {
       setBusyFieldDocExport(false);
     }
-  }, [busyFieldDocExport, cloudStatus.mode, fieldDocReport, showToast]);
+  }, [busyFieldDocExport, fieldDocReport, showToast]);
 
   const handleExportFieldDoc = useCallback(
     async (kind: 'docx' | 'pdf' | 'xlsx') => {
@@ -767,9 +808,21 @@ export default function App() {
         document.getElementById('fdoc-job-title')?.focus();
         return;
       }
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (!fieldDocReport.id && !activeDraftIdRef.current) {
+        activeDraftIdRef.current = generateFieldDocId();
+      }
+      const reportToSave: FieldDocReport = fieldDocReport.id
+        ? fieldDocReport
+        : { ...fieldDocReport, id: activeDraftIdRef.current };
+
       setBusyFieldDocExport(true);
       try {
-        const saved = await FieldDocStorageEngine.saveReport(fieldDocReport);
+        const saved = await FieldDocStorageEngine.saveReport(reportToSave);
+        activeDraftIdRef.current = saved.id;
         setFieldDocReport(saved);
         setArchiveReports(FieldDocStorageEngine.getReports());
         const filename = await exportFieldDocFile(saved, kind);
@@ -795,6 +848,7 @@ export default function App() {
       try {
         const hydrated = await loadReportWithSlots(item);
         const cloned: FieldDocReport = JSON.parse(JSON.stringify(hydrated));
+        activeDraftIdRef.current = cloned.id;
         setFieldDocReport({
           ...cloned,
           org: cloned.org || DEFAULT_FIELDDOC_ORG,
@@ -808,6 +862,7 @@ export default function App() {
       } catch {
         showToast('Gagal memuat foto arsip online, membuka data cache lokal.', true);
         const cloned: FieldDocReport = JSON.parse(JSON.stringify(item));
+        activeDraftIdRef.current = cloned.id;
         setFieldDocReport(cloned);
         setActiveModule('fielddoc');
       } finally {
@@ -826,22 +881,40 @@ export default function App() {
         onConfirm: () => {
           setConfirmState(null);
           if (!item.id) return;
+          const deletedId = String(item.id);
+          const isCurrentDraft =
+            activeDraftIdRef.current === deletedId ||
+            String(latestReportRef.current.id) === deletedId;
+          deletedReportIdsRef.current.add(deletedId);
+          if (isCurrentDraft && autoSaveTimerRef.current !== null) {
+            window.clearTimeout(autoSaveTimerRef.current);
+            autoSaveTimerRef.current = null;
+          }
           void FieldDocStorageEngine.deleteReport(
-            item.id,
+            deletedId,
             item.visibility || 'team'
           )
             .then(() => {
               setArchiveReports((prev) =>
-                prev.filter((r) => String(r.id) !== String(item.id))
+                prev.filter((r) => String(r.id) !== deletedId)
               );
-              setFieldDocReport((prev) =>
-                String(prev.id) === String(item.id) ? { ...prev, id: null } : prev
-              );
+              if (
+                activeDraftIdRef.current === deletedId ||
+                String(latestReportRef.current.id) === deletedId
+              ) {
+                if (autoSaveTimerRef.current !== null) {
+                  window.clearTimeout(autoSaveTimerRef.current);
+                  autoSaveTimerRef.current = null;
+                }
+                activeDraftIdRef.current = null;
+                setFieldDocReport(loadInitialFieldDocReport());
+              }
               showToast('Laporan berhasil dihapus dari Arsip.');
             })
             .catch(() => {
+              deletedReportIdsRef.current.delete(deletedId);
               showToast(
-                'Hanya pembuat laporan atau admin yang dapat menghapus laporan ini dari cloud.',
+                'Gagal menghapus laporan dari server online. Periksa koneksi internet Anda.',
                 true
               );
             });
@@ -865,27 +938,6 @@ export default function App() {
     },
     [showToast]
   );
-
-  const handleSignInGoogle = useCallback(async () => {
-    setAuthBusy(true);
-    try {
-      const res = await signInWithGoogle();
-      showToast(res.message, !res.ok);
-    } finally {
-      setAuthBusy(false);
-    }
-  }, [showToast]);
-
-  const handleSignOutGoogle = useCallback(async () => {
-    setAuthBusy(true);
-    try {
-      await signOutGoogle();
-      setIsFieldDocCloudOpen(false);
-      showToast('Berhasil keluar dari akun Google. Arsip lokal tetap aman.');
-    } finally {
-      setAuthBusy(false);
-    }
-  }, [showToast]);
 
   const handleSyncLocalNow = useCallback(async () => {
     if (syncBusy) return;
@@ -1127,12 +1179,10 @@ export default function App() {
             isEditingArchive={Boolean(fieldDocReport.id)}
             isOnline={isOnline}
             cloudStatus={cloudStatus}
-            authBusy={authBusy}
             busyExport={busyFieldDocExport}
             onUpdateReport={setFieldDocReport}
             onOpenProfileModal={() => setIsFieldDocProfileOpen(true)}
             onOpenCloudModal={() => setIsFieldDocCloudOpen(true)}
-            onSignInGoogle={handleSignInGoogle}
             onFetchGps={handleFetchGps}
             gpsLoading={gpsLoading}
             onAddSlot={handleAddFieldDocSlot}
@@ -1153,7 +1203,6 @@ export default function App() {
             cloudStatus={cloudStatus}
             localOnlyCount={localOnlyCount}
             loadingReportId={loadingArchiveId}
-            authBusy={authBusy}
             syncBusy={syncBusy}
             onRefresh={() => {
               void handleSyncLocalNow();
@@ -1161,7 +1210,6 @@ export default function App() {
             onEditReport={(item) => void handleEditArchivedReport(item)}
             onDeleteReport={handleDeleteArchivedReport}
             onOpenCloudModal={() => setIsFieldDocCloudOpen(true)}
-            onSignInGoogle={handleSignInGoogle}
             onSyncLocalNow={handleSyncLocalNow}
             onCreateNew={() => {
               resetFieldDocNow();
@@ -1230,11 +1278,8 @@ export default function App() {
         cloudStatus={cloudStatus}
         totalReportsCount={archiveReports.length}
         localOnlyCount={localOnlyCount}
-        authBusy={authBusy}
         syncBusy={syncBusy}
         onClose={() => setIsFieldDocCloudOpen(false)}
-        onSignInGoogle={handleSignInGoogle}
-        onSignOutGoogle={handleSignOutGoogle}
         onSyncLocalNow={handleSyncLocalNow}
       />
 

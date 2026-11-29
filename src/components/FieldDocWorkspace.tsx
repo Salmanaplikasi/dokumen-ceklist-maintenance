@@ -8,7 +8,6 @@ import {
   FileText,
   FolderOpen,
   LocateFixed,
-  LogIn,
   MapPin,
   Plus,
   RotateCcw,
@@ -45,12 +44,10 @@ interface FieldDocWorkspaceProps {
   isEditingArchive: boolean;
   isOnline: boolean;
   cloudStatus: CloudConnectionState;
-  authBusy?: boolean;
   busyExport: boolean;
   onUpdateReport: (updater: (prev: FieldDocReport) => FieldDocReport) => void;
   onOpenProfileModal: () => void;
   onOpenCloudModal: () => void;
-  onSignInGoogle: () => Promise<void>;
   onFetchGps: () => Promise<void>;
   gpsLoading: boolean;
   onAddSlot: () => void;
@@ -69,12 +66,10 @@ export function FieldDocWorkspace({
   isEditingArchive,
   isOnline,
   cloudStatus,
-  authBusy = false,
   busyExport,
   onUpdateReport,
   onOpenProfileModal,
   onOpenCloudModal,
-  onSignInGoogle,
   onFetchGps,
   gpsLoading,
   onAddSlot,
@@ -193,9 +188,7 @@ export function FieldDocWorkspace({
               className={`font-semibold inline-flex items-center gap-1 hover:underline cursor-pointer ${
                 cloudStatus.mode === 'connected'
                   ? 'text-emerald-700'
-                  : cloudStatus.mode === 'auth-required'
-                    ? 'text-blue-700'
-                    : 'text-slate-600'
+                  : 'text-amber-700'
               }`}
             >
               <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
@@ -217,30 +210,18 @@ export function FieldDocWorkspace({
             <span>{report.author}</span>
           </button>
 
-          {cloudStatus.mode === 'auth-required' ? (
-            <button
-              type="button"
-              disabled={authBusy}
-              onClick={() => void onSignInGoogle()}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{authBusy ? 'Masuk...' : 'Masuk Google'}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenCloudModal}
-              className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap ${
-                cloudStatus.mode === 'connected'
-                  ? 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
-                  : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-800'
-              }`}
-            >
-              <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Status Sync</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenCloudModal}
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+              cloudStatus.mode === 'connected'
+                ? 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-800'
+            }`}
+          >
+            <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Status Sync</span>
+          </button>
         </div>
       </section>
 

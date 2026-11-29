@@ -20,6 +20,15 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isTeamActorUid(uid) {
+      return uid is string && uid.size() >= 8 && uid.size() <= 128 && uid.matches('^team_[a-zA-Z0-9_\\-]+$');
+    }
+
+    function canCreateForOwner(ownerUid, visibility) {
+      return (isVerified() && ownerUid == request.auth.uid)
+        || (visibility == 'team' && isTeamActorUid(ownerUid));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -105,7 +114,7 @@ service cloud.firestore {
       allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
     }
 
-    // 5. Private User PII Profiles (Isolated per user)
+    // 5. Private User PII Profiles (Strictly isolated per verified user)
     match /users/{userId}/private/{docId} {
       allow get: if isVerified() && isValidId(userId) && isValidId(docId) && (request.auth.uid == userId || isAdmin());
       allow create: if isVerified()
@@ -125,29 +134,26 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(userId) && isValidId(docId) && (request.auth.uid == userId || isAdmin());
     }
 
-    // 6. FieldDoc Reports Collection (Shared Team Archive + Private Drafts)
+    // 6. FieldDoc Reports Collection (Zero-Login Team Archive + Verified Private Drafts)
     match /fielddoc_reports/{reportId} {
-      allow get: if isVerified() && isValidId(reportId) && (
+      allow get: if isValidId(reportId) && (
+        resource == null ||
         existing().visibility == 'team' ||
-        existing().ownerUid == request.auth.uid ||
-        isAdmin()
+        (isVerified() && (existing().ownerUid == request.auth.uid || isAdmin()))
       );
 
-      allow list: if isVerified() && (
+      allow list: if (
         resource.data.visibility == 'team' ||
-        resource.data.ownerUid == request.auth.uid ||
-        isAdmin()
+        (isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin()))
       );
 
-      allow create: if isVerified()
-        && isValidId(reportId)
+      allow create: if isValidId(reportId)
         && isValidReportData(incoming(), reportId)
-        && incoming().ownerUid == request.auth.uid
+        && canCreateForOwner(incoming().ownerUid, incoming().visibility)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
-        && isValidId(reportId)
+      allow update: if isValidId(reportId)
         && isValidReportData(incoming(), reportId)
         && incoming().id == existing().id
         && incoming().ownerUid == existing().ownerUid
@@ -155,7 +161,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            (existing().ownerUid == request.auth.uid || isAdmin())
+            isVerified()
+            && (existing().ownerUid == request.auth.uid || isAdmin())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'visibility', 'org', 'site', 'title', 'date',
               'wmOn', 'wmLoc', 'wmGps', 'author', 'roleLabel',
@@ -174,53 +181,56 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isVerified() && isValidId(reportId) && (
-        existing().ownerUid == request.auth.uid ||
-        isAdmin()
+      allow delete: if isValidId(reportId) && (
+        resource == null ||
+        existing().visibility == 'team' ||
+        (isVerified() && (existing().ownerUid == request.auth.uid || isAdmin()))
       );
 
       // 7. Photo Slots Subcollection (Master Gate checks parent /fielddoc_reports/{reportId})
       match /slots/{slotId} {
-        allow get: if isVerified()
-          && isValidId(reportId)
+        allow get: if isValidId(reportId)
           && isValidId(slotId)
           && exists(/databases/$(database)/documents/fielddoc_reports/$(reportId))
           && (
             get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.visibility == 'team' ||
-            get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == request.auth.uid ||
-            isAdmin()
+            (isVerified() && (
+              get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == request.auth.uid ||
+              isAdmin()
+            ))
           );
 
-        allow list: if isVerified() && (
+        allow list: if (
           resource.data.visibility == 'team' ||
-          resource.data.ownerUid == request.auth.uid ||
-          isAdmin()
+          (isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin()))
         );
 
-        allow create: if isVerified()
-          && isValidId(reportId)
+        allow create: if isValidId(reportId)
           && isValidId(slotId)
           && isValidSlotData(incoming(), reportId)
           && existsAfter(/databases/$(database)/documents/fielddoc_reports/$(reportId))
           && getAfter(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == incoming().ownerUid
           && getAfter(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.visibility == incoming().visibility
           && (
-            getAfter(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == request.auth.uid ||
             getAfter(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.visibility == 'team' ||
-            isAdmin()
+            (isVerified() && (
+              getAfter(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == request.auth.uid ||
+              isAdmin()
+            ))
           )
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
-        allow update: if isVerified()
-          && isValidId(reportId)
+        allow update: if isValidId(reportId)
           && isValidId(slotId)
           && isValidSlotData(incoming(), reportId)
           && exists(/databases/$(database)/documents/fielddoc_reports/$(reportId))
           && (
-            get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == request.auth.uid ||
             get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.visibility == 'team' ||
-            isAdmin()
+            (isVerified() && (
+              get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == request.auth.uid ||
+              isAdmin()
+            ))
           )
           && incoming().reportId == existing().reportId
           && incoming().ownerUid == existing().ownerUid
@@ -230,14 +240,15 @@ service cloud.firestore {
             'slotIndex', 'img', 'desc', 'visibility', 'updatedAt'
           ]);
 
-        allow delete: if isVerified()
-          && isValidId(reportId)
+        allow delete: if isValidId(reportId)
           && isValidId(slotId)
           && exists(/databases/$(database)/documents/fielddoc_reports/$(reportId))
           && (
-            get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == request.auth.uid ||
             get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.visibility == 'team' ||
-            isAdmin()
+            (isVerified() && (
+              get(/databases/$(database)/documents/fielddoc_reports/$(reportId)).data.ownerUid == request.auth.uid ||
+              isAdmin()
+            ))
           );
       }
     }

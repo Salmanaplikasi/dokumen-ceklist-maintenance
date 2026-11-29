@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cloud,
-  LogIn,
-  LogOut,
   RefreshCw,
   ShieldCheck,
   User,
@@ -193,11 +191,8 @@ interface CloudModalProps {
   cloudStatus: CloudConnectionState;
   totalReportsCount: number;
   localOnlyCount: number;
-  authBusy?: boolean;
   syncBusy?: boolean;
   onClose: () => void;
-  onSignInGoogle: () => Promise<void>;
-  onSignOutGoogle: () => Promise<void>;
   onSyncLocalNow: () => Promise<void>;
 }
 
@@ -206,11 +201,8 @@ export function FieldDocCloudModal({
   cloudStatus,
   totalReportsCount,
   localOnlyCount,
-  authBusy = false,
   syncBusy = false,
   onClose,
-  onSignInGoogle,
-  onSignOutGoogle,
   onSyncLocalNow,
 }: CloudModalProps) {
   useEffect(() => {
@@ -223,11 +215,6 @@ export function FieldDocCloudModal({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
-
-  const currentHost =
-    typeof window !== 'undefined' && window.location.hostname
-      ? window.location.hostname
-      : 'domain Vercel Anda';
 
   const isConnected = cloudStatus.mode === 'connected';
   const syncedCount = Math.max(0, totalReportsCount - localOnlyCount);
@@ -246,7 +233,7 @@ export function FieldDocCloudModal({
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 isConnected
                   ? 'bg-emerald-50 text-emerald-700'
-                  : 'bg-blue-50 text-blue-700'
+                  : 'bg-amber-50 text-amber-700'
               }`}
             >
               <Cloud className="w-5 h-5" aria-hidden="true" />
@@ -256,7 +243,7 @@ export function FieldDocCloudModal({
                 Status Sinkronisasi Online Tim (Firebase)
               </h3>
               <p className="text-xs text-slate-600">
-                Database online sudah terpasang otomatis agar seluruh tim di Vercel dapat mengakses Arsip Tim bersama.
+                Penyimpanan online gratis aktif otomatis untuk seluruh pengguna tim tanpa perlu login.
               </p>
             </div>
           </div>
@@ -274,7 +261,7 @@ export function FieldDocCloudModal({
           className={`rounded-xl border p-4 space-y-2 ${
             isConnected
               ? 'bg-emerald-50/70 border-emerald-200'
-              : 'bg-slate-50 border-slate-200'
+              : 'bg-amber-50/70 border-amber-200'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
@@ -283,7 +270,7 @@ export function FieldDocCloudModal({
             </span>
             <span
               className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
-                isConnected ? 'text-emerald-700' : 'text-blue-800'
+                isConnected ? 'text-emerald-700' : 'text-amber-800'
               }`}
             >
               {isConnected ? (
@@ -295,23 +282,11 @@ export function FieldDocCloudModal({
             </span>
           </div>
 
-          {cloudStatus.mode === 'connected' && cloudStatus.userEmail && (
-            <p className="text-xs text-slate-700">
-              Akun aktif: <strong className="text-slate-900">{cloudStatus.userEmail}</strong>
-            </p>
-          )}
-
-          {cloudStatus.mode === 'auth-required' && (
-            <p className="text-xs text-slate-700 leading-relaxed">
-              Masuk dengan akun Google untuk mengaktifkan penyimpanan &amp; baca Arsip Tim secara online. Arsip lokal yang sudah ada di perangkat tidak akan dihapus dan otomatis diunggah setelah login.
-            </p>
-          )}
-
-          {cloudStatus.mode === 'disconnected' && (
-            <p className="text-xs text-slate-700 leading-relaxed">
-              Perangkat sedang offline atau jaringan terputus. Anda tetap dapat menyimpan ke arsip lokal dan sistem akan menyinkronkan otomatis saat online kembali.
-            </p>
-          )}
+          <p className="text-xs text-slate-700 leading-relaxed">
+            {isConnected
+              ? 'Arsip Tim terhubung langsung ke cloud database bersama. Seluruh laporan lokal yang masih tersimpan di perangkat tidak akan dihapus dan otomatis diunggah ke online.'
+              : 'Perangkat sedang offline atau koneksi terputus sementara. Laporan tetap aman di cache perangkat dan otomatis disinkronkan saat internet aktif kembali.'}
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -329,61 +304,29 @@ export function FieldDocCloudModal({
           </div>
         </div>
 
-        <div className="space-y-2.5 pt-1">
-          {cloudStatus.mode === 'connected' ? (
-            <button
-              type="button"
-              disabled={syncBusy}
-              onClick={() => void onSyncLocalNow()}
-              className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <RefreshCw
-                className={`w-4 h-4 shrink-0 ${syncBusy ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>
-                {syncBusy
-                  ? 'Menyinkronkan Arsip Lokal...'
-                  : 'Sinkronkan Arsip Lokal Sekarang'}
-              </span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={authBusy}
-              onClick={() => void onSignInGoogle()}
-              className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>
-                {authBusy
-                  ? 'Membuka Login Google...'
-                  : 'Masuk dengan Google (Aktifkan Arsip Online)'}
-              </span>
-            </button>
-          )}
+        <div className="pt-1">
+          <button
+            type="button"
+            disabled={!isConnected || syncBusy}
+            onClick={() => void onSyncLocalNow()}
+            className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <RefreshCw
+              className={`w-4 h-4 shrink-0 ${syncBusy ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>
+              {syncBusy
+                ? 'Menyinkronkan Arsip Lokal...'
+                : 'Sinkronkan Arsip Lokal Sekarang'}
+            </span>
+          </button>
         </div>
 
-        <p className="text-[11px] text-slate-500 leading-relaxed bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-          Catatan deploy Vercel: bila login Google menampilkan pesan domain belum terdaftar, tambahkan domain <strong className="font-mono text-slate-700">{currentHost}</strong> di Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains.
-        </p>
-
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-          {cloudStatus.mode === 'connected' ? (
-            <button
-              type="button"
-              disabled={authBusy}
-              onClick={() => void onSignOutGoogle()}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-700 font-bold text-sm inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Keluar Akun Google</span>
-            </button>
-          ) : (
-            <span className="text-xs text-slate-500 font-medium">
-              Arsip lokal di perangkat tetap aman.
-            </span>
-          )}
+          <span className="text-xs text-slate-500 font-medium">
+            Semua laporan dapat diakses langsung dari browser &amp; HP tim.
+          </span>
 
           <button
             type="button"

@@ -4,7 +4,6 @@ import {
   Cloud,
   FolderArchive,
   HardDrive,
-  LogIn,
   Pencil,
   Plus,
   RefreshCw,
@@ -23,13 +22,11 @@ interface FieldDocArchiveViewProps {
   cloudStatus: CloudConnectionState;
   localOnlyCount: number;
   loadingReportId?: string | null;
-  authBusy?: boolean;
   syncBusy?: boolean;
   onRefresh: () => void;
   onEditReport: (report: FieldDocReport) => void;
   onDeleteReport: (report: FieldDocReport) => void;
   onOpenCloudModal: () => void;
-  onSignInGoogle: () => Promise<void>;
   onSyncLocalNow: () => Promise<void>;
   onCreateNew: () => void;
 }
@@ -39,13 +36,11 @@ export function FieldDocArchiveView({
   cloudStatus,
   localOnlyCount,
   loadingReportId = null,
-  authBusy = false,
   syncBusy = false,
   onRefresh,
   onEditReport,
   onDeleteReport,
   onOpenCloudModal,
-  onSignInGoogle,
   onSyncLocalNow,
   onCreateNew,
 }: FieldDocArchiveViewProps) {
@@ -69,7 +64,7 @@ export function FieldDocArchiveView({
               type="button"
               onClick={onOpenCloudModal}
               className={`font-semibold inline-flex items-center gap-1 hover:underline cursor-pointer ${
-                cloudStatus.mode === 'connected' ? 'text-emerald-700' : 'text-blue-700'
+                cloudStatus.mode === 'connected' ? 'text-emerald-700' : 'text-amber-700'
               }`}
             >
               <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
@@ -108,25 +103,9 @@ export function FieldDocArchiveView({
         </div>
       </div>
 
-      {cloudStatus.mode === 'auth-required' && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <p className="text-sm font-bold text-blue-950">
-              Aktifkan Arsip Tim Online agar Semua Pengguna Bisa Mengakses Laporan
-            </p>
-            <p className="text-xs text-blue-800">
-              Masuk dengan Google untuk menyinkronkan arsip ke cloud. Laporan lokal yang sudah ada ({reports.length} laporan) tetap aman dan otomatis diunggah saat masuk.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={authBusy}
-            onClick={() => void onSignInGoogle()}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer whitespace-nowrap"
-          >
-            <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{authBusy ? 'Membuka Google...' : 'Masuk Google'}</span>
-          </button>
+      {(cloudStatus.mode === 'disconnected' || cloudStatus.mode === 'local') && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs sm:text-sm text-amber-900 font-medium">
+          <strong>Mode Offline:</strong> Menampilkan arsip tersimpan di perangkat. Perubahan dan arsip baru otomatis diunggah ke Arsip Tim Online saat internet tersambung.
         </div>
       )}
 

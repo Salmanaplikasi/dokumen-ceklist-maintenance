@@ -252,3 +252,29 @@ test('clampFieldDocReportForCloud clamps oversized fields and IDs strictly insid
   assert.equal(clamped.slotCount, 2);
 });
 
+test('clampFieldDocReportForCloud preserves 12-slot team report with team_ device actor UID', () => {
+  const report = {
+    ...createFreshFieldDocReport({
+      title: 'PM Annually CLCT',
+      wmLoc: 'Area Fasilitas Utama',
+      author: 'M. Salman. A & Putu',
+      email: 'Bagian Supervisi',
+      date: '2026-11-11',
+    }),
+    id: 'rep_clct_12slots',
+    slots: Array.from({ length: 12 }, (_, idx) => ({
+      img: `data:image/jpeg;base64,${'B'.repeat(1000)}`,
+      desc: `Temuan slot #${idx + 1}`,
+    })),
+  };
+
+  const clamped = clampFieldDocReportForCloud(report, 'team_abc123_xyz');
+  assert.equal(clamped.id, 'rep_clct_12slots');
+  assert.match(clamped.ownerUid, /^team_[a-zA-Z0-9_-]{4,}$/);
+  assert.equal(clamped.visibility, 'team');
+  assert.equal(clamped.slotCount, 12);
+  assert.equal(clamped.filledCount, 12);
+  assert.equal(clamped.slots.length, 12);
+});
+
+

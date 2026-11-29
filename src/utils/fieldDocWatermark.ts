@@ -192,6 +192,54 @@ export async function shrinkPhotoWithWatermark(
   }
 }
 
+export async function compressDataUrlForCloud(
+  src: string,
+  maxLength = 420000
+): Promise<string> {
+  if (!src || src.length <= maxLength) return src;
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return src.length <= 450000 ? src : '';
+  }
+
+  try {
+    const img = await loadImg(src);
+    const natW = img.naturalWidth || 800;
+    const natH = img.naturalHeight || 600;
+    const dimensionTargets = [800, 640, 480];
+    const qualitySteps = [0.72, 0.56, 0.44, 0.34];
+
+    let best = '';
+    for (const maxDim of dimensionTargets) {
+      const ratio = Math.min(1, maxDim / Math.max(natW, natH));
+      const targetW = Math.max(160, Math.round(natW * ratio));
+      const targetH = Math.max(120, Math.round(natH * ratio));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      for (const q of qualitySteps) {
+        const candidate = canvas.toDataURL('image/jpeg', q);
+        if (!best || candidate.length < best.length) {
+          best = candidate;
+        }
+        if (candidate.length <= maxLength) {
+          return candidate;
+        }
+      }
+    }
+
+    return best && best.length <= 450000 ? best : '';
+  } catch {
+    return src.length <= 450000 ? src : '';
+  }
+}
+
 export async function coverImageCanvas(
   src: string,
   w: number,

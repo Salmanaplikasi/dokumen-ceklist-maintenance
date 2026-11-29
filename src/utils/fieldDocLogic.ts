@@ -107,6 +107,10 @@ export function filterAssetItems(
   };
 }
 
+export function generateFieldDocId(): string {
+  return `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export function createBlankSlot(): FieldDocSlot {
   return { img: '', desc: '' };
 }

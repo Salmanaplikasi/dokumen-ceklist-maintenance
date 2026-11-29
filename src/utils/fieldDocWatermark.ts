@@ -1,7 +1,7 @@
 import type { CachedGpsPosition, FieldDocReport } from '../types/fielddoc.ts';
 import {
   FDOC_KEYS,
-  formatEnglishFullDay,
+  formatEnglishDate,
   nowTimeStr,
   todayEnglishDate,
   wrapCanvasLines,
@@ -78,7 +78,7 @@ export function drawConotaWatermark(
   const lineH = Math.round(fSub * 1.38);
 
   const locName = (state.wmLoc || state.title || 'Documentation Location').trim();
-  const dateStr = `${formatEnglishFullDay(state.date || todayEnglishDate())}  •  ${nowTimeStr()}`;
+  const dateStr = `${formatEnglishDate(state.date || todayEnglishDate())}  •  ${nowTimeStr()}`;
 
   let gpsStr = (state.wmGps || '').trim();
   if (!gpsStr) {

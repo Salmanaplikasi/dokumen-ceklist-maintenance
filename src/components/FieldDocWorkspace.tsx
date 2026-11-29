@@ -33,9 +33,10 @@ import {
   buildItemsList,
   filterAssetItems,
   formatEnglishDate,
-  formatEnglishFullDay,
+  formatEnglishDateRange,
   normalizeEnglishDateText,
-  toIsoDateIfValid,
+  parseDateRangeToIsoPair,
+  todayIso,
 } from '../utils/fieldDocLogic.ts';
 import {
   getLastKnownOnlinePos,
@@ -86,11 +87,13 @@ export function FieldDocWorkspace({
   onToast,
 }: FieldDocWorkspaceProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [dateRangeOpen, setDateRangeOpen] = useState(false);
+  const [rangeStartIso, setRangeStartIso] = useState(() => todayIso());
+  const [rangeEndIso, setRangeEndIso] = useState('');
   const [targetSlotIndex, setTargetSlotIndex] = useState<number>(0);
 
   const orgInputRef = useRef<HTMLInputElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const datePickerRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -356,7 +359,7 @@ export function FieldDocWorkspace({
                       />
                     </label>
 
-                    <div className="md:col-span-4 space-y-1">
+                    <div className="md:col-span-4 space-y-1 relative">
                       <label
                         htmlFor="fdoc-execution-date"
                         className="block text-xs font-bold text-slate-700"
@@ -381,47 +384,114 @@ export function FieldDocWorkspace({
                               onUpdateReport((prev) => ({ ...prev, date: normalized }));
                             }
                           }}
-                          placeholder="e.g. November 11 - November 13, 2026"
+                          placeholder="e.g. November 11 – 13, 2026"
                           className="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
-                        <div className="relative shrink-0">
-                          <input
-                            ref={datePickerRef}
-                            type="date"
-                            aria-label="Pick execution date from calendar"
-                            value={toIsoDateIfValid(report.date)}
-                            onChange={(e) => {
-                              const picked = e.target.value;
-                              if (!picked) return;
-                              onUpdateReport((prev) => ({
-                                ...prev,
-                                date: formatEnglishDate(picked),
-                              }));
-                            }}
-                            className="sr-only"
-                            tabIndex={-1}
-                          />
-                          <button
-                            type="button"
-                            title="Pick single date from calendar"
-                            aria-label="Pick single date from calendar"
-                            onClick={() => {
-                              const el = datePickerRef.current;
-                              if (!el) return;
-                              if (typeof el.showPicker === 'function') {
-                                el.showPicker();
-                              } else {
-                                el.click();
-                              }
-                            }}
-                            className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer"
-                          >
-                            <Calendar className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          title="Pick single or multi-day date range"
+                          aria-label="Pick execution date range from calendar"
+                          aria-expanded={dateRangeOpen}
+                          onClick={() => {
+                            if (!dateRangeOpen) {
+                              const pair = parseDateRangeToIsoPair(report.date);
+                              setRangeStartIso(pair.start || todayIso());
+                              setRangeEndIso(pair.end || '');
+                            }
+                            setDateRangeOpen((v) => !v);
+                          }}
+                          className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+                            dateRangeOpen
+                              ? 'border-blue-600 bg-blue-50 text-blue-700'
+                              : 'border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          <Calendar className="w-4 h-4" aria-hidden="true" />
+                        </button>
                       </div>
+
+                      {dateRangeOpen && (
+                        <div className="absolute right-0 top-[72px] z-30 w-full sm:w-80 bg-white border border-slate-200 rounded-xl shadow-lg p-3.5 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-extrabold text-slate-800">
+                              Select Single Date or Multi-Day Range
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="Close date range picker"
+                              onClick={() => setDateRangeOpen(false)}
+                              className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-bold text-slate-600">
+                                Start Date
+                              </span>
+                              <input
+                                type="date"
+                                aria-label="Start execution date"
+                                value={rangeStartIso}
+                                onChange={(e) => setRangeStartIso(e.target.value)}
+                                className="w-full min-h-[38px] px-2 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-bold text-slate-600">
+                                End Date (Optional)
+                              </span>
+                              <input
+                                type="date"
+                                aria-label="End execution date"
+                                value={rangeEndIso}
+                                onChange={(e) => setRangeEndIso(e.target.value)}
+                                className="w-full min-h-[38px] px-2 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-blue-800">
+                            {formatEnglishDateRange(rangeStartIso, rangeEndIso) ||
+                              'Choose a start date'}
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2">
+                            {rangeEndIso && (
+                              <button
+                                type="button"
+                                onClick={() => setRangeEndIso('')}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                              >
+                                Single Day
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const formatted = formatEnglishDateRange(
+                                  rangeStartIso,
+                                  rangeEndIso
+                                );
+                                if (!formatted) return;
+                                onUpdateReport((prev) => ({
+                                  ...prev,
+                                  date: formatted,
+                                }));
+                                setDateRangeOpen(false);
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer"
+                            >
+                              Apply Date
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       <p className="text-[11px] font-semibold text-blue-700 truncate">
-                        {formatEnglishFullDay(report.date) || 'Type any date or multi-day range'}
+                        {formatEnglishDate(report.date) || 'e.g. November 11 – 13, 2026'}
                       </p>
                     </div>
                   </div>
@@ -610,7 +680,7 @@ export function FieldDocWorkspace({
                     {report.title || 'Job Title'}
                   </h2>
                   <p className="text-xs font-semibold text-blue-700">
-                    {formatEnglishFullDay(report.date)}
+                    {formatEnglishDate(report.date)}
                   </p>
                 </div>
               )}

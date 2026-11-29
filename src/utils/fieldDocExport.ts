@@ -20,7 +20,7 @@ import { DEFAULT_FIELDDOC_ORG, FIELDDOC_PER_PAGE } from '../data/fieldDocAssets.
 import type { FieldDocReport, FieldDocSlot } from '../types/fielddoc.ts';
 import {
   estimateWrappedLineCount,
-  formatEnglishFullDay,
+  formatEnglishDate,
   normalizeLegacyFieldDocDefaults,
   sanitizeFieldDocFilename,
   todayEnglishDate,
@@ -84,7 +84,7 @@ export async function buildFieldDocDocxBlob(
     (report.org || DEFAULT_FIELDDOC_ORG).trim() || DEFAULT_FIELDDOC_ORG;
   const authorLine =
     (report.author || 'M. Salman. A') + (report.email ? ` (${report.email})` : '');
-  const formattedDate = formatEnglishFullDay(report.date || todayEnglishDate());
+  const formattedDate = formatEnglishDate(report.date || todayEnglishDate());
 
   const run = (text: string, opts: Record<string, unknown> = {}) =>
     new TextRun({ text, font: 'Calibri', size: 18, color: '0F172A', ...opts });
@@ -265,7 +265,7 @@ export async function buildFieldDocExcelBlob(
   const authorLine =
     (report.author || 'M. Salman. A') + (report.email ? ` (${report.email})` : '');
   const titleText = report.title.trim() || 'Work Documentation Report';
-  const formattedDate = formatEnglishFullDay(report.date || todayEnglishDate());
+  const formattedDate = formatEnglishDate(report.date || todayEnglishDate());
 
   const wb = new ExcelJS.Workbook();
   wb.creator = report.author || 'FieldDoc Utility';
@@ -475,7 +475,7 @@ export async function buildFieldDocPdfBlob(rawReport: FieldDocReport): Promise<B
     (report.org || DEFAULT_FIELDDOC_ORG).trim() || DEFAULT_FIELDDOC_ORG;
   const authorLine =
     (report.author || 'M. Salman. A') + (report.email ? ` (${report.email})` : '');
-  const formattedDate = formatEnglishFullDay(report.date || todayEnglishDate());
+  const formattedDate = formatEnglishDate(report.date || todayEnglishDate());
   const metaString = `Date: ${formattedDate}   |   Location: ${report.wmLoc || '-'}   |   Prepared by: ${authorLine}`;
 
   const renderedPages: HTMLCanvasElement[] = [];

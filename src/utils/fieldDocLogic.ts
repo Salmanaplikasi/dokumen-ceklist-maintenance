@@ -103,11 +103,107 @@ export function toIsoDateIfValid(dateStr: string): string {
   return '';
 }
 
+export function formatEnglishDateRange(startIso: string, endIso?: string): string {
+  const sParsed = parseStrictIsoDate(startIso);
+  if (!sParsed) return '';
+  const [sy, sm, sd] = sParsed;
+  const startMonth = FIELDDOC_MONTHS[sm - 1] ?? '';
+
+  const trimmedEnd = (endIso || '').trim();
+  if (!trimmedEnd || trimmedEnd === startIso.trim()) {
+    return `${startMonth} ${sd}, ${sy}`;
+  }
+
+  const eParsed = parseStrictIsoDate(trimmedEnd);
+  if (!eParsed) {
+    return `${startMonth} ${sd}, ${sy}`;
+  }
+
+  // Ensure chronological order
+  if (trimmedEnd < startIso.trim()) {
+    return formatEnglishDateRange(trimmedEnd, startIso.trim());
+  }
+
+  const [ey, em, ed] = eParsed;
+  const endMonth = FIELDDOC_MONTHS[em - 1] ?? '';
+
+  if (sy === ey && sm === em) {
+    return `${startMonth} ${sd} \u2013 ${ed}, ${sy}`;
+  }
+  if (sy === ey) {
+    return `${startMonth} ${sd} \u2013 ${endMonth} ${ed}, ${sy}`;
+  }
+  return `${startMonth} ${sd}, ${sy} \u2013 ${endMonth} ${ed}, ${ey}`;
+}
+
+export function parseDateRangeToIsoPair(dateStr: string): { start: string; end: string } {
+  const trimmed = (dateStr || '').trim();
+  if (!trimmed) return { start: '', end: '' };
+
+  const singleIso = toIsoDateIfValid(trimmed);
+  if (singleIso) return { start: singleIso, end: '' };
+
+  // Pattern 1: Same-month compact range: "November 11 - 13, 2026" or "Nov 11 – 13, 2026"
+  const sameMonthMatch = /^([A-Za-z]+)\s+(\d{1,2})\s*[-–—]\s*(\d{1,2}),?\s+(\d{4})$/.exec(trimmed);
+  if (sameMonthMatch) {
+    const mIdx = findEnglishMonthIndex(sameMonthMatch[1]);
+    const d1 = Number(sameMonthMatch[2]);
+    const d2 = Number(sameMonthMatch[3]);
+    const year = Number(sameMonthMatch[4]);
+    if (mIdx >= 0) {
+      const mm = String(mIdx + 1).padStart(2, '0');
+      const s = `${year}-${mm}-${String(d1).padStart(2, '0')}`;
+      const e = `${year}-${mm}-${String(d2).padStart(2, '0')}`;
+      if (parseStrictIsoDate(s) && parseStrictIsoDate(e)) {
+        return s <= e ? { start: s, end: e } : { start: e, end: s };
+      }
+    }
+  }
+
+  // Pattern 2: Same-year cross-month range: "November 29 - December 2, 2026"
+  const crossMonthMatch = /^([A-Za-z]+)\s+(\d{1,2})\s*[-–—]\s*([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/.exec(trimmed);
+  if (crossMonthMatch) {
+    const m1Idx = findEnglishMonthIndex(crossMonthMatch[1]);
+    const d1 = Number(crossMonthMatch[2]);
+    const m2Idx = findEnglishMonthIndex(crossMonthMatch[3]);
+    const d2 = Number(crossMonthMatch[4]);
+    const year = Number(crossMonthMatch[5]);
+    if (m1Idx >= 0 && m2Idx >= 0) {
+      const s = `${year}-${String(m1Idx + 1).padStart(2, '0')}-${String(d1).padStart(2, '0')}`;
+      const e = `${year}-${String(m2Idx + 1).padStart(2, '0')}-${String(d2).padStart(2, '0')}`;
+      if (parseStrictIsoDate(s) && parseStrictIsoDate(e)) {
+        return s <= e ? { start: s, end: e } : { start: e, end: s };
+      }
+    }
+  }
+
+  // Pattern 3: Two full dates separated by dash/en-dash/to (e.g. "2026-11-11 - 2026-11-13" or "November 11, 2026 - November 13, 2026" or "Nov 11 - Nov 13, 2026")
+  const splitParts = trimmed.split(/\s*(?:–|—|\s-\s|\sto\s)\s*/i).filter(Boolean);
+  if (splitParts.length === 2) {
+    const leftYearSuffix = /,\s*(\d{4})$/.exec(splitParts[1]);
+    const leftCandidate =
+      leftYearSuffix && !/\d{4}/.test(splitParts[0])
+        ? `${splitParts[0]}, ${leftYearSuffix[1]}`
+        : splitParts[0];
+    const s = toIsoDateIfValid(leftCandidate);
+    const e = toIsoDateIfValid(splitParts[1]);
+    if (s && e) {
+      return s <= e ? { start: s, end: e } : { start: e, end: s };
+    }
+  }
+
+  return { start: '', end: '' };
+}
+
 export function normalizeEnglishDateText(dateStr: string): string {
   const trimmed = (dateStr || '').trim();
   if (!trimmed) return todayEnglishDate();
   if (parseStrictIsoDate(trimmed)) {
     return formatEnglishDate(trimmed);
+  }
+  const rangePair = parseDateRangeToIsoPair(trimmed);
+  if (rangePair.start && rangePair.end) {
+    return formatEnglishDateRange(rangePair.start, rangePair.end);
   }
   return trimmed;
 }

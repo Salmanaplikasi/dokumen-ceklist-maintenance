@@ -8,11 +8,13 @@ import {
   filterArchiveReports,
   filterAssetItems,
   formatEnglishDate,
+  formatEnglishDateRange,
   formatEnglishFullDay,
   mergeLocalAndCloudReports,
   normalizeEnglishDateText,
   normalizeLegacyFieldDocDefaults,
   parseCloudAutoConnectParam,
+  parseDateRangeToIsoPair,
   sanitizeFieldDocFilename,
   sanitizeLocalReports,
   toIsoDateIfValid,
@@ -52,10 +54,23 @@ test('English date formatters render ISO dates in word months, round-trip calend
   assert.equal(toIsoDateIfValid('26 November 2026'), '2026-11-26');
   assert.equal(toIsoDateIfValid('November 11 - November 13, 2026'), '');
   assert.equal(normalizeEnglishDateText('2026-11-11'), 'November 11, 2026');
-  assert.equal(normalizeEnglishDateText('November 11 - November 13, 2026'), 'November 11 - November 13, 2026');
+  assert.equal(normalizeEnglishDateText('November 11 - November 13, 2026'), 'November 11 \u2013 13, 2026');
+  assert.equal(normalizeEnglishDateText('November 11 - 13, 2026'), 'November 11 \u2013 13, 2026');
+  assert.equal(normalizeEnglishDateText('2026-11-11 - 2026-11-13'), 'November 11 \u2013 13, 2026');
+  assert.equal(formatEnglishDateRange('2026-11-11'), 'November 11, 2026');
+  assert.equal(formatEnglishDateRange('2026-11-11', '2026-11-13'), 'November 11 \u2013 13, 2026');
+  assert.equal(formatEnglishDateRange('2026-11-29', '2026-12-02'), 'November 29 \u2013 December 2, 2026');
+  assert.equal(formatEnglishDateRange('2026-12-30', '2027-01-02'), 'December 30, 2026 \u2013 January 2, 2027');
+  assert.deepEqual(parseDateRangeToIsoPair('November 11 \u2013 13, 2026'), {
+    start: '2026-11-11',
+    end: '2026-11-13',
+  });
+  assert.deepEqual(parseDateRangeToIsoPair('November 29 \u2013 December 2, 2026'), {
+    start: '2026-11-29',
+    end: '2026-12-02',
+  });
   assert.match(todayEnglishDate(), /^[A-Za-z]+ \d{1,2}, \d{4}$/);
-  assert.equal(formatEnglishDate('November 11 - November 13, 2026'), 'November 11 - November 13, 2026');
-  assert.equal(formatEnglishFullDay('November 11 - November 13, 2026'), 'November 11 - November 13, 2026');
+  assert.equal(formatEnglishDate('November 11 \u2013 13, 2026'), 'November 11 \u2013 13, 2026');
 
   const fresh = createFreshFieldDocReport();
   assert.match(fresh.date, /^[A-Za-z]+ \d{1,2}, \d{4}$/);
@@ -388,7 +403,7 @@ test('Word (.docx) and Excel (.xlsx) builders output 100% English headers and pr
   const report = createFreshFieldDocReport({
     title: 'Chiller Plant Maintenance',
     site: 'BDX CGK3A',
-    date: 'Nov 11 - Nov 13, 2026',
+    date: 'November 11 \u2013 13, 2026',
     author: 'M. Salman. A & Putu',
     email: 'Supervision Division',
   });
@@ -399,7 +414,7 @@ test('Word (.docx) and Excel (.xlsx) builders output 100% English headers and pr
   const docXml = await docxZip.file('word/document.xml')?.async('string');
   assert.ok(docXml);
   assert.ok(docXml.includes('FACILITY MAINTENANCE &amp; OPERATIONAL DOCUMENTATION REPORT'));
-  assert.ok(docXml.includes('Nov 11 - Nov 13, 2026'));
+  assert.ok(docXml.includes('November 11 \u2013 13, 2026'));
   assert.ok(docXml.includes('Location:'));
   assert.ok(docXml.includes('Prepared by:'));
   assert.ok(docXml.includes('PHOTO DOCUMENTATION #1'));
@@ -415,7 +430,7 @@ test('Word (.docx) and Excel (.xlsx) builders output 100% English headers and pr
   const workbookXml = (await xlsxZip.file('xl/workbook.xml')?.async('string')) || '';
   const combinedXlsxXml = `${workbookXml}\n${sharedStringsXml}\n${sheetXml}`;
   assert.ok(combinedXlsxXml.includes('Photo Documentation'));
-  assert.ok(combinedXlsxXml.includes('Nov 11 - Nov 13, 2026'));
+  assert.ok(combinedXlsxXml.includes('November 11 \u2013 13, 2026'));
   assert.ok(combinedXlsxXml.includes('PHOTO DOCUMENTATION #1'));
   assert.ok(combinedXlsxXml.includes('[ No Photo ]'));
   assert.ok(combinedXlsxXml.includes('No description notes.'));

@@ -29,7 +29,7 @@ interface FieldDocPhotoCropModalProps {
   reportState: Pick<FieldDocReport, 'wmOn' | 'wmLoc' | 'title' | 'date' | 'wmGps' | 'author' | 'email'>;
   initialTransform?: PhotoFrameTransform;
   onCancel: () => void;
-  onSave: (dataUrl: string, transform: PhotoFrameTransform) => void;
+  onSave: (dataUrl: string, transform: PhotoFrameTransform, watermarkStamped: boolean) => void;
 }
 
 export function FieldDocPhotoCropModal({
@@ -186,7 +186,7 @@ export function FieldDocPhotoCropModal({
         dataUrl = canvas.toDataURL('image/jpeg', quality);
         quality -= 0.1;
       }
-      onSave(dataUrl, transform);
+      onSave(dataUrl, transform, includeWatermark);
     } finally {
       setSaving(false);
     }

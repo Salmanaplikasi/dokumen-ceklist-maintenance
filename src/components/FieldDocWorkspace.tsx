@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+} from 'react';
 import {
   Calendar,
   Camera,
@@ -34,6 +43,7 @@ import type {
 import {
   DEFAULT_PHOTO_TRANSFORM,
   type PhotoFrameTransform,
+  type PhotoInputSource,
   buildItemsList,
   createBlankSlot,
   extractImageFromClipboardLike,
@@ -43,6 +53,7 @@ import {
   normalizeEnglishDateText,
   parseDateRangeToIsoPair,
   resolvePasteTargetSlot,
+  shouldDefaultWatermarkForSource,
   todayIso,
 } from '../utils/fieldDocLogic.ts';
 import {
@@ -100,6 +111,7 @@ export function FieldDocWorkspace({
   const [rangeEndIso, setRangeEndIso] = useState('');
   const [targetSlotIndex, setTargetSlotIndex] = useState<number>(0);
   const [activePasteSlotIndex, setActivePasteSlotIndex] = useState<number | null>(null);
+  const [dragOverSlotIndex, setDragOverSlotIndex] = useState<number | null>(null);
   const [cropEditor, setCropEditor] = useState<{
     slotIndex: number;
     sourceUrl: string;
@@ -113,11 +125,12 @@ export function FieldDocWorkspace({
   const titleInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const sourceModeRef = useRef<PhotoInputSource>('gallery');
   const reportRef = useRef(report);
   reportRef.current = report;
-  const rawSourcesRef = useRef<Map<number, { src: string; transform: PhotoFrameTransform }>>(
-    new Map()
-  );
+  const rawSourcesRef = useRef<
+    Map<number, { src: string; transform: PhotoFrameTransform; watermark: boolean }>
+  >(new Map());
   const cropEditorOpenRef = useRef(false);
   cropEditorOpenRef.current = Boolean(cropEditor);
 
@@ -140,7 +153,7 @@ export function FieldDocWorkspace({
     async (
       blob: Blob,
       explicitSlotIndex: number | null,
-      options?: { replaceExplicit?: boolean; successToast?: string }
+      options?: { replaceExplicit?: boolean; source?: PhotoInputSource; successToast?: string }
     ) => {
       const currentReport = reportRef.current;
       let targetIdx: number;
@@ -158,6 +171,9 @@ export function FieldDocWorkspace({
         appendOnSave = resolved.appendNewSlot;
       }
 
+      const inputSource: PhotoInputSource = options?.source ?? 'drop';
+      const defaultWatermark = shouldDefaultWatermarkForSource(inputSource, currentReport.wmOn);
+
       try {
         const rawDataUrl = await blobToDataUrl(blob);
         setCropEditor({
@@ -165,7 +181,7 @@ export function FieldDocWorkspace({
           sourceUrl: rawDataUrl,
           transform: DEFAULT_PHOTO_TRANSFORM,
           appendOnSave,
-          defaultWatermark: currentReport.wmOn,
+          defaultWatermark,
           successToast: options?.successToast,
         });
       } catch {
@@ -184,12 +200,16 @@ export function FieldDocWorkspace({
       sourceUrl: cachedRaw?.src || slot.img,
       transform: cachedRaw?.transform || DEFAULT_PHOTO_TRANSFORM,
       appendOnSave: false,
-      defaultWatermark: cachedRaw ? report.wmOn : false,
+      defaultWatermark: cachedRaw ? cachedRaw.watermark : false,
       successToast: `Updated photo framing in DOC #${String(slotIdx + 1).padStart(2, '0')}.`,
     });
   };
 
-  const handleSaveCroppedPhoto = (framedDataUrl: string, savedTransform: PhotoFrameTransform) => {
+  const handleSaveCroppedPhoto = (
+    framedDataUrl: string,
+    savedTransform: PhotoFrameTransform,
+    watermarkStamped: boolean
+  ) => {
     if (!cropEditor) return;
     const { slotIndex, sourceUrl, appendOnSave, successToast } = cropEditor;
 
@@ -211,6 +231,7 @@ export function FieldDocWorkspace({
     rawSourcesRef.current.set(finalSlotIdx, {
       src: sourceUrl,
       transform: savedTransform,
+      watermark: watermarkStamped,
     });
     setCropEditor(null);
     onToast(
@@ -220,7 +241,10 @@ export function FieldDocWorkspace({
   };
 
   const handleRemoveSlotWithCache = (globalIdx: number) => {
-    const nextMap = new Map<number, { src: string; transform: PhotoFrameTransform }>();
+    const nextMap = new Map<
+      number,
+      { src: string; transform: PhotoFrameTransform; watermark: boolean }
+    >();
     rawSourcesRef.current.forEach((val, key) => {
       if (key < globalIdx) nextMap.set(key, val);
       else if (key > globalIdx) nextMap.set(key - 1, val);
@@ -241,6 +265,7 @@ export function FieldDocWorkspace({
   };
 
   const triggerPhotoInput = (slotIdx: number, mode: 'camera' | 'gallery') => {
+    sourceModeRef.current = mode;
     setTargetSlotIndex(slotIdx);
     setActivePasteSlotIndex(slotIdx);
     if (mode === 'camera') {
@@ -256,6 +281,7 @@ export function FieldDocWorkspace({
     if (!file) return;
     await applyPhotoBlobToSlot(file, targetSlotIndex, {
       replaceExplicit: true,
+      source: sourceModeRef.current,
     });
   };
 
@@ -274,6 +300,7 @@ export function FieldDocWorkspace({
           const blob = await item.getType(imageType);
           await applyPhotoBlobToSlot(blob, slotIdx, {
             replaceExplicit: true,
+            source: 'paste',
             successToast: `Pasted photo saved to DOC #${String(slotIdx + 1).padStart(2, '0')}!`,
           });
           return;
@@ -286,6 +313,7 @@ export function FieldDocWorkspace({
             const imgBlob = await res.blob();
             await applyPhotoBlobToSlot(imgBlob, slotIdx, {
               replaceExplicit: true,
+              source: 'paste',
               successToast: `Pasted photo saved to DOC #${String(slotIdx + 1).padStart(2, '0')}!`,
             });
             return;
@@ -307,11 +335,45 @@ export function FieldDocWorkspace({
     setActivePasteSlotIndex(slotIdx);
     void applyPhotoBlobToSlot(imgBlob, slotIdx, {
       replaceExplicit: true,
+      source: 'paste',
       successToast: `Pasted photo saved to DOC #${String(slotIdx + 1).padStart(2, '0')}!`,
     });
   };
 
-  // Global Ctrl+V / Cmd+V listener while FieldDoc Photo workspace is mounted
+  const handleSlotDragOver = (e: DragEvent<HTMLDivElement>, slotIdx: number) => {
+    if (cropEditorOpenRef.current) return;
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    if (dragOverSlotIndex !== slotIdx) {
+      setDragOverSlotIndex(slotIdx);
+    }
+  };
+
+  const handleSlotDragLeave = (e: DragEvent<HTMLDivElement>, slotIdx: number) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    if (dragOverSlotIndex === slotIdx) {
+      setDragOverSlotIndex(null);
+    }
+  };
+
+  const handleSlotDrop = (e: DragEvent<HTMLDivElement>, slotIdx: number) => {
+    setDragOverSlotIndex(null);
+    if (cropEditorOpenRef.current) return;
+    const imgBlob = extractImageFromClipboardLike(e.dataTransfer?.items, e.dataTransfer?.files);
+    if (!imgBlob) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setActivePasteSlotIndex(slotIdx);
+    void applyPhotoBlobToSlot(imgBlob, slotIdx, {
+      replaceExplicit: true,
+      source: 'drop',
+      successToast: `Dropped clean photo saved to DOC #${String(slotIdx + 1).padStart(2, '0')}!`,
+    });
+  };
+
+  // Global Ctrl+V / Cmd+V & Drag-and-Drop listeners while FieldDoc Photo workspace is mounted
   useEffect(() => {
     const handleWindowPaste = (e: globalThis.ClipboardEvent) => {
       if (e.defaultPrevented || cropEditorOpenRef.current) return;
@@ -323,11 +385,39 @@ export function FieldDocWorkspace({
       e.preventDefault();
       void applyPhotoBlobToSlot(imgBlob, activePasteSlotIndex, {
         replaceExplicit: false,
+        source: 'paste',
+      });
+    };
+
+    const handleWindowDragOver = (e: globalThis.DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) {
+        e.preventDefault();
+      }
+    };
+
+    const handleWindowDrop = (e: globalThis.DragEvent) => {
+      setDragOverSlotIndex(null);
+      if (e.defaultPrevented || cropEditorOpenRef.current) return;
+      const imgBlob = extractImageFromClipboardLike(
+        e.dataTransfer?.items,
+        e.dataTransfer?.files
+      );
+      if (!imgBlob) return;
+      e.preventDefault();
+      void applyPhotoBlobToSlot(imgBlob, activePasteSlotIndex, {
+        replaceExplicit: false,
+        source: 'drop',
       });
     };
 
     window.addEventListener('paste', handleWindowPaste);
-    return () => window.removeEventListener('paste', handleWindowPaste);
+    window.addEventListener('dragover', handleWindowDragOver);
+    window.addEventListener('drop', handleWindowDrop);
+    return () => {
+      window.removeEventListener('paste', handleWindowPaste);
+      window.removeEventListener('dragover', handleWindowDragOver);
+      window.removeEventListener('drop', handleWindowDrop);
+    };
   }, [activePasteSlotIndex, applyPhotoBlobToSlot]);
 
   const handleSelectAsset = (item: FieldDocAssetItem) => {
@@ -388,7 +478,7 @@ export function FieldDocWorkspace({
             </button>
           </div>
           <p className="text-xs sm:text-sm text-slate-600">
-            Add field photos via camera, gallery, or copy-paste (Ctrl+V) with automatic GPS &amp; timestamp watermark, synced online to Team Archive.
+            Add field photos via camera (auto-watermark), or drag &amp; drop, gallery, and copy-paste (Ctrl+V) for clean watermark-free images, synced online to Team Archive.
           </p>
         </div>
 
@@ -882,11 +972,16 @@ export function FieldDocWorkspace({
                       onFocus={() => setActivePasteSlotIndex(globalIdx)}
                       onMouseEnter={() => setActivePasteSlotIndex(globalIdx)}
                       onPaste={(e) => handleSlotCardPaste(e, globalIdx)}
+                      onDragOver={(e) => handleSlotDragOver(e, globalIdx)}
+                      onDragLeave={(e) => handleSlotDragLeave(e, globalIdx)}
+                      onDrop={(e) => handleSlotDrop(e, globalIdx)}
                       aria-label={`Documentation Slot ${numStr}`}
                       className={`border rounded-xl p-3 bg-white flex flex-col gap-2.5 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-600/30 ${
-                        activePasteSlotIndex === globalIdx
-                          ? 'border-blue-400'
-                          : 'border-slate-200'
+                        dragOverSlotIndex === globalIdx
+                          ? 'border-2 border-dashed border-blue-600 bg-blue-50/40'
+                          : activePasteSlotIndex === globalIdx
+                            ? 'border-blue-400'
+                            : 'border-slate-200'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">

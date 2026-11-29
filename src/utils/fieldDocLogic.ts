@@ -322,10 +322,31 @@ export interface ClipboardItemLike {
   getAsFile: () => Blob | null;
 }
 
+export type PhotoInputSource = 'camera' | 'gallery' | 'paste' | 'drop';
+
+/**
+ * Watermark is auto-stamped by default ONLY when capturing directly with the web camera
+ * while watermark is enabled. Drag-and-drop, gallery upload, and clipboard paste keep photos clean.
+ */
+export function shouldDefaultWatermarkForSource(
+  source: PhotoInputSource,
+  globalWatermarkEnabled: boolean
+): boolean {
+  return source === 'camera' && Boolean(globalWatermarkEnabled);
+}
+
 export function extractImageFromClipboardLike(
   items?: ArrayLike<ClipboardItemLike> | null,
-  files?: ArrayLike<{ type?: string } & Blob> | null
+  files?: ArrayLike<{ type?: string; name?: string } & Blob> | null
 ): Blob | null {
+  const isLikelyImageFile = (file: { type?: string; name?: string }): boolean => {
+    if (file.type) return file.type.startsWith('image/');
+    if (typeof file.name === 'string' && file.name.trim()) {
+      return /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif|svg)$/i.test(file.name.trim());
+    }
+    return true;
+  };
+
   if (items) {
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
@@ -338,7 +359,7 @@ export function extractImageFromClipboardLike(
   if (files) {
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
-      if (file && (!file.type || file.type.startsWith('image/'))) {
+      if (file && isLikelyImageFile(file)) {
         return file;
       }
     }

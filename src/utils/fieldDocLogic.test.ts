@@ -22,6 +22,7 @@ import {
   resolvePasteTargetSlot,
   sanitizeFieldDocFilename,
   sanitizeLocalReports,
+  shouldDefaultWatermarkForSource,
   toIsoDateIfValid,
   todayEnglishDate,
   wrapCanvasLines,
@@ -524,6 +525,22 @@ test('computePhotoFrameRect supports zoom in/out, multi-directional pan, and 90-
   assert.equal(Math.round(rotated.drawH), 600);
   assert.equal(Math.round(rotated.unrotatedDrawW), 600);
   assert.ok(rotated.unrotatedDrawH > 1066);
+});
+
+test('shouldDefaultWatermarkForSource enables watermark only for web camera capture', () => {
+  assert.equal(shouldDefaultWatermarkForSource('camera', true), true);
+  assert.equal(shouldDefaultWatermarkForSource('camera', false), false);
+  assert.equal(shouldDefaultWatermarkForSource('drop', true), false);
+  assert.equal(shouldDefaultWatermarkForSource('gallery', true), false);
+  assert.equal(shouldDefaultWatermarkForSource('paste', true), false);
+});
+
+test('extractImageFromClipboardLike handles dropped files with empty MIME type safely', () => {
+  const nonImageDropped = Object.assign(new Blob(['pdf'], { type: '' }), { name: 'report.pdf' });
+  assert.equal(extractImageFromClipboardLike(null, [nonImageDropped]), null);
+
+  const jpgDropped = Object.assign(new Blob(['jpg'], { type: '' }), { name: 'panel.JPG' });
+  assert.equal(extractImageFromClipboardLike(null, [jpgDropped]), jpgDropped);
 });
 
 

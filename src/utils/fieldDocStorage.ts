@@ -473,6 +473,11 @@ export async function loadReportWithSlots(
       syncStatus: 'synced',
     };
 
+    const cIdx = currentCloudReports.findIndex((r) => String(r.id) === String(hydrated.id));
+    if (cIdx >= 0) {
+      currentCloudReports[cIdx] = hydrated;
+    }
+
     return hydrated;
   } catch (error) {
     const memMatch = currentCloudReports.find((r) => String(r.id) === String(report.id));
@@ -498,7 +503,7 @@ function mapCloudDocSnapToReport(
     Boolean(cachedLocal) && cloudUpdated > (cachedLocal?.updated || 0);
 
   const slots: FieldDocSlot[] =
-    cachedLocal && cachedLocal.slots.length > 0 && !isStaleCache
+    cachedLocal && cachedLocal.slots.length > 0 && cachedLocal.slots.some((s) => Boolean(s.img || s.desc.trim()))
       ? cachedLocal.slots
       : Array.from({ length: slotCount }, createBlankSlot);
 

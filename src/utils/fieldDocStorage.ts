@@ -213,9 +213,7 @@ async function writeReportAndSlotsToFirestore(
   let existingSlotIds: string[] = [];
   if (alreadyExistsInCloud) {
     try {
-      const slotSnap = await getDocs(
-        query(slotsColRef, where('visibility', '==', clamped.visibility))
-      );
+      const slotSnap = await getDocs(slotsColRef);
       existingSlotIds = slotSnap.docs.map((d) => d.id);
     } catch {
       existingSlotIds = [];
@@ -721,10 +719,7 @@ export const FieldDocStorageEngine = {
       const parentRef = doc(firestore, REPORTS_COLLECTION, targetId);
       try {
         const slotSnap = await getDocs(
-          query(
-            collection(firestore, REPORTS_COLLECTION, targetId, 'slots'),
-            where('visibility', '==', visibility)
-          )
+          collection(firestore, REPORTS_COLLECTION, targetId, 'slots')
         );
         const slotRefs = slotSnap.docs.map((d) => d.ref);
         for (let i = 0; i < slotRefs.length; i += 10) {

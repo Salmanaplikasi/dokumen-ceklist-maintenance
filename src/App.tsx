@@ -275,7 +275,8 @@ export default function App() {
       if (targetId && deletedReportIdsRef.current.has(targetId)) {
         return;
       }
-      void FieldDocStorageEngine.saveReport(stableReport)
+      const liveReportToSave = getLiveReportWithSyncedDescriptions();
+      void FieldDocStorageEngine.saveReport(liveReportToSave)
         .then((saved) => {
           if (deletedReportIdsRef.current.has(String(saved.id))) {
             return;
@@ -294,7 +295,7 @@ export default function App() {
         .catch(() => {
           setArchiveReports(FieldDocStorageEngine.getReports());
         });
-    }, 350);
+    }, 1000);
 
     return () => {
       if (autoSaveTimerRef.current !== null) {

@@ -61,9 +61,15 @@ test('English date formatters render ISO dates in word months, round-trip calend
   assert.equal(toIsoDateIfValid('26 November 2026'), '2026-11-26');
   assert.equal(toIsoDateIfValid('November 11 - November 13, 2026'), '');
   assert.equal(normalizeEnglishDateText('2026-11-11'), 'November 11, 2026');
+  assert.equal(normalizeEnglishDateText('11-13 November 2026'), 'November 11 \u2013 13, 2026');
+  assert.equal(normalizeEnglishDateText('11 \u2013 13 November 2026'), 'November 11 \u2013 13, 2026');
   assert.equal(normalizeEnglishDateText('November 11 - November 13, 2026'), 'November 11 \u2013 13, 2026');
   assert.equal(normalizeEnglishDateText('November 11 - 13, 2026'), 'November 11 \u2013 13, 2026');
   assert.equal(normalizeEnglishDateText('2026-11-11 - 2026-11-13'), 'November 11 \u2013 13, 2026');
+  assert.deepEqual(parseDateRangeToIsoPair('11-13 November 2026'), {
+    start: '2026-11-11',
+    end: '2026-11-13',
+  });
   assert.equal(formatEnglishDateRange('2026-11-11'), 'November 11, 2026');
   assert.equal(formatEnglishDateRange('2026-11-11', '2026-11-13'), 'November 11 \u2013 13, 2026');
   assert.equal(formatEnglishDateRange('2026-11-29', '2026-12-02'), 'November 29 \u2013 December 2, 2026');
@@ -574,5 +580,26 @@ test('detectConotaWatermarkCutY identifies baked Conota amber-bar + slate band a
   // Expect cut above boxY gradient lead (~469 <= 480)
   assert.ok(stampedCut <= 475 && stampedCut >= 450, `Expected cut around 469, got ${stampedCut}`);
 });
+
+test('mergeLocalAndCloudReports keeps newer cloud text-only descriptions when local copy has older text', () => {
+  const olderLocal = {
+    ...createFreshFieldDocReport({ title: 'Panel Inspection', author: 'Salman' }),
+    id: 'rep_text_only',
+    updated: 1000,
+    slots: [{ img: '', desc: 'Old cached note' }],
+    syncStatus: 'synced' as const,
+  };
+  const newerCloud = {
+    ...createFreshFieldDocReport({ title: 'Panel Inspection', author: 'Salman' }),
+    id: 'rep_text_only',
+    updated: 5000,
+    slots: [{ img: '', desc: 'Updated inspection finding' }],
+    syncStatus: 'synced' as const,
+  };
+  const merged = mergeLocalAndCloudReports([olderLocal], [newerCloud]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].slots[0].desc, 'Updated inspection finding');
+});
+
 
 

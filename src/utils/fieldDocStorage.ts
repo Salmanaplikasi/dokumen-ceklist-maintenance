@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromServer,
   onSnapshot,
@@ -49,9 +50,13 @@ const SLOTS_PER_BATCH = 5;
 
 let activeAuthUnsub: Unsubscribe | null = null;
 let activeSnapshotUnsub: Unsubscribe | null = null;
+let activePrivateSnapshotUnsub: Unsubscribe | null = null;
+let teamCloudReports: FieldDocReport[] = [];
+let privateCloudReports: FieldDocReport[] = [];
 let currentCloudReports: FieldDocReport[] = [];
 let currentSignedInUser: User | null = null;
 let migrationInFlight = false;
+let initialLocalSyncAttempted = false;
 const inFlightReportSaves = new Map<string, Promise<FieldDocReport>>();
 const selfSavedTimestamps = new Map<string, number>();
 const selfDeletedIds = new Set<string>();
@@ -117,11 +122,74 @@ function persistLocalReportsSafely(reports: FieldDocReport[]): void {
   }
 }
 
+function upsertSingleLocalReport(report: FieldDocReport): FieldDocReport[] {
+  const safeId = String(report.id || '');
+  if (!safeId) return getSanitizedLocalReports();
+  const list = getSanitizedLocalReports().filter((r) => String(r.id) !== safeId);
+  list.unshift({ ...report, id: safeId });
+  list.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  persistLocalReportsSafely(list);
+  return list;
+}
+
+function removeSingleLocalReport(id: string): FieldDocReport[] {
+  const safeId = String(id);
+  const next = getSanitizedLocalReports().filter((r) => String(r.id) !== safeId);
+  persistLocalReportsSafely(next);
+  return next;
+}
+
+function rebuildCurrentCloudReports(): void {
+  const byId = new Map<string, FieldDocReport>();
+  for (const r of teamCloudReports) {
+    if (r.id) byId.set(String(r.id), r);
+  }
+  for (const r of privateCloudReports) {
+    if (!r.id) continue;
+    const id = String(r.id);
+    const existing = byId.get(id);
+    if (!existing || (r.updated || 0) >= (existing.updated || 0)) {
+      byId.set(id, r);
+    }
+  }
+  currentCloudReports = Array.from(byId.values()).sort(
+    (a, b) => (b.updated || 0) - (a.updated || 0)
+  );
+}
+
+function upsertInMemoryCloudReport(report: FieldDocReport): void {
+  const id = String(report.id || '');
+  if (!id) return;
+  if (report.visibility === 'private') {
+    const pIdx = privateCloudReports.findIndex((r) => String(r.id) === id);
+    if (pIdx >= 0) privateCloudReports[pIdx] = report;
+    else privateCloudReports.unshift(report);
+  } else {
+    const tIdx = teamCloudReports.findIndex((r) => String(r.id) === id);
+    if (tIdx >= 0) teamCloudReports[tIdx] = report;
+    else teamCloudReports.unshift(report);
+  }
+  rebuildCurrentCloudReports();
+}
+
 export function getCurrentAuthUser(): User | null {
   return auth?.currentUser ?? currentSignedInUser;
 }
 
+function stopPrivateSnapshotListener(): void {
+  if (activePrivateSnapshotUnsub) {
+    try {
+      activePrivateSnapshotUnsub();
+    } catch {
+      // Ignore
+    }
+    activePrivateSnapshotUnsub = null;
+  }
+  privateCloudReports = [];
+}
+
 function stopSnapshotListener(): void {
+  stopPrivateSnapshotListener();
   if (activeSnapshotUnsub) {
     try {
       activeSnapshotUnsub();
@@ -172,17 +240,17 @@ async function writeReportAndSlotsToFirestore(
   const firestore = db;
   if (!firestore) throw new Error('Firestore has not been initialized.');
 
-  // Pre-compress any legacy photo exceeding 420KB instead of dropping it
+  // Pre-compress any photo exceeding 420KB instead of dropping it
   const preparedSlots: FieldDocSlot[] = await Promise.all(
     (Array.isArray(report.slots) && report.slots.length > 0
       ? report.slots
       : [createBlankSlot()]
     ).map(async (slot) => ({
-      desc: slot.desc,
+      desc: typeof slot.desc === 'string' ? slot.desc : '',
       img:
         slot.img && slot.img.length > 420000
           ? await compressDataUrlForCloud(slot.img, 420000)
-          : slot.img,
+          : slot.img || '',
     }))
   );
 
@@ -196,14 +264,30 @@ async function writeReportAndSlotsToFirestore(
 
   let alreadyExistsInCloud = false;
   let preservedOwnerUid = clamped.ownerUid;
+  let preservedVisibility: 'team' | 'private' = clamped.visibility;
 
   try {
-    const existingSnap = await getDoc(reportRef);
+    let existingSnap;
+    try {
+      existingSnap = await getDocFromServer(reportRef);
+    } catch {
+      existingSnap = await getDoc(reportRef);
+    }
     if (existingSnap.exists()) {
       alreadyExistsInCloud = true;
-      const existingData = existingSnap.data() as { ownerUid?: string };
+      const existingData = existingSnap.data() as {
+        ownerUid?: string;
+        visibility?: string;
+      };
       if (existingData.ownerUid) {
         preservedOwnerUid = existingData.ownerUid;
+      }
+      const user = getCurrentAuthUser();
+      const isVerifiedOwner = Boolean(
+        user && user.emailVerified && user.uid === preservedOwnerUid
+      );
+      if (!isVerifiedOwner && existingData.visibility === 'team') {
+        preservedVisibility = 'team';
       }
     }
   } catch (error) {
@@ -213,17 +297,24 @@ async function writeReportAndSlotsToFirestore(
   let existingSlotIds: string[] = [];
   if (alreadyExistsInCloud) {
     try {
-      const slotSnap = await getDocs(slotsColRef);
+      let slotSnap;
+      try {
+        slotSnap = await getDocsFromServer(slotsColRef);
+      } catch {
+        slotSnap = await getDocs(slotsColRef);
+      }
       existingSlotIds = slotSnap.docs.map((d) => d.id);
-    } catch {
-      existingSlotIds = [];
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `${reportPath}/slots`);
     }
   }
+
+  let finalClientUpdatedMs = Math.max(Date.now(), clamped.clientUpdatedMs);
 
   const baseReportPayload = {
     id: clamped.id,
     ownerUid: preservedOwnerUid,
-    visibility: clamped.visibility,
+    visibility: preservedVisibility,
     org: clamped.org,
     site: clamped.site,
     title: clamped.title,
@@ -235,7 +326,7 @@ async function writeReportAndSlotsToFirestore(
     roleLabel: clamped.roleLabel,
     slotCount: clamped.slotCount,
     filledCount: clamped.filledCount,
-    clientUpdatedMs: clamped.clientUpdatedMs,
+    clientUpdatedMs: finalClientUpdatedMs,
     updatedAt: serverTimestamp(),
   };
 
@@ -249,7 +340,7 @@ async function writeReportAndSlotsToFirestore(
     const slotPayload = {
       reportId: clamped.id,
       ownerUid: preservedOwnerUid,
-      visibility: clamped.visibility,
+      visibility: preservedVisibility,
       slotIndex: idx,
       img: slot.img,
       desc: slot.desc,
@@ -264,7 +355,6 @@ async function writeReportAndSlotsToFirestore(
     .map((oldSlotId) => doc(firestore, REPORTS_COLLECTION, clamped.id, 'slots', oldSlotId));
 
   selfDeletedIds.delete(clamped.id);
-  let finalClientUpdatedMs = clamped.clientUpdatedMs;
   selfSavedTimestamps.set(clamped.id, finalClientUpdatedMs);
 
   try {
@@ -333,7 +423,7 @@ async function writeReportAndSlotsToFirestore(
       }
 
       if (slotOps.length > SLOTS_PER_BATCH) {
-        finalClientUpdatedMs = Math.max(Date.now(), clamped.clientUpdatedMs + 1);
+        finalClientUpdatedMs = Math.max(Date.now(), finalClientUpdatedMs + 1);
         selfSavedTimestamps.set(clamped.id, finalClientUpdatedMs);
         await updateDoc(reportRef, {
           clientUpdatedMs: finalClientUpdatedMs,
@@ -345,21 +435,30 @@ async function writeReportAndSlotsToFirestore(
     handleFirestoreError(error, OperationType.WRITE, reportPath);
   }
 
-  return {
+  return normalizeLegacyFieldDocDefaults({
     ...report,
     id: clamped.id,
     ownerUid: preservedOwnerUid,
-    visibility: clamped.visibility,
+    visibility: preservedVisibility,
+    org: clamped.org,
+    site: clamped.site,
+    title: clamped.title,
+    date: clamped.date,
+    wmOn: clamped.wmOn,
+    wmLoc: clamped.wmLoc,
+    wmGps: clamped.wmGps,
+    author: clamped.author,
+    email: clamped.roleLabel,
     slots: preparedSlots,
     slotCount: clamped.slotCount,
     filledCount: clamped.filledCount,
     updated: finalClientUpdatedMs,
     syncStatus: 'synced',
-  };
+  });
 }
 
 /**
- * Non-destructively migrates any local-only or newer local reports from Arsip Tim into Firestore
+ * Non-destructively migrates any local-only or newer local reports from Team Archive into Firestore
  * without deleting or overwriting existing local archives. Works for all users without login.
  */
 export async function syncLocalArchiveToCloud(
@@ -385,6 +484,7 @@ export async function syncLocalArchiveToCloud(
     for (let i = 0; i < updatedLocalList.length; i++) {
       const localItem = updatedLocalList[i];
       if (!localItem.id || !localItem.title?.trim()) continue;
+      if (selfDeletedIds.has(String(localItem.id))) continue;
       if (localItem.visibility === 'private') {
         const user = getCurrentAuthUser();
         if (!user || !user.emailVerified) continue;
@@ -392,9 +492,10 @@ export async function syncLocalArchiveToCloud(
 
       const cloudMatch = knownCloudById.get(String(localItem.id));
       const needsUpload =
-        localItem.syncStatus === 'local-only' ||
-        (cloudMatch && (localItem.updated || 0) > (cloudMatch.updated || 0)) ||
-        (!cloudSnapshotIds && !cloudMatch && localItem.syncStatus !== 'synced');
+        localItem.syncStatus !== 'synced' ||
+        !cloudMatch ||
+        (localItem.updated || 0) > (cloudMatch.updated || 0) ||
+        Boolean(cloudSnapshotIds && !cloudSnapshotIds.has(String(localItem.id)));
 
       if (!needsUpload) continue;
 
@@ -405,6 +506,7 @@ export async function syncLocalArchiveToCloud(
           cloudMatch?.ownerUid
         );
         updatedLocalList[i] = synced;
+        upsertInMemoryCloudReport(synced);
         uploadedCount += 1;
       } catch {
         failedCount += 1;
@@ -413,6 +515,7 @@ export async function syncLocalArchiveToCloud(
 
     if (uploadedCount > 0) {
       persistLocalReportsSafely(updatedLocalList);
+      activeCallbacks?.onReportsMerged(FieldDocStorageEngine.getReports());
     }
   } finally {
     migrationInFlight = false;
@@ -421,40 +524,84 @@ export async function syncLocalArchiveToCloud(
   return { uploadedCount, failedCount };
 }
 
+/**
+ * Always loads authoritative slots and parent metadata from Firestore when online & synced,
+ * so clicking "Edit" on any archived report shows the exact latest saved photos & descriptions.
+ */
 export async function loadReportWithSlots(
   report: FieldDocReport
 ): Promise<FieldDocReport> {
-  if (report.slots && report.slots.some((s) => Boolean(s.img || s.desc.trim()))) {
-    return report;
-  }
+  const localMatch = report.id
+    ? getSanitizedLocalReports().find((r) => String(r.id) === String(report.id))
+    : undefined;
 
-  if (report.id) {
-    const memMatch = currentCloudReports.find((r) => String(r.id) === String(report.id));
-    if (memMatch && memMatch.slots && memMatch.slots.some((s) => Boolean(s.img || s.desc.trim()))) {
-      return memMatch;
+  if (!db || !report.id || !navigator.onLine) {
+    if (localMatch && (localMatch.updated || 0) >= (report.updated || 0)) {
+      return localMatch;
     }
-  }
-
-  if (!db || !report.id) {
     return report;
   }
 
-  const slotsPath = `${REPORTS_COLLECTION}/${report.id}/slots`;
+  // Keep unsynced local edits intact if local version is strictly newer
+  if (
+    report.syncStatus === 'local-only' &&
+    (!localMatch || (report.updated || 0) >= (localMatch.updated || 0))
+  ) {
+    return report;
+  }
+  if (
+    localMatch &&
+    localMatch.syncStatus === 'local-only' &&
+    (localMatch.updated || 0) > (report.updated || 0)
+  ) {
+    return localMatch;
+  }
+
+  const reportPath = `${REPORTS_COLLECTION}/${report.id}`;
+  const slotsPath = `${reportPath}/slots`;
+  const reportRef = doc(db, REPORTS_COLLECTION, report.id);
+  const slotsColRef = collection(db, REPORTS_COLLECTION, report.id, 'slots');
+
   try {
-    const snap = await getDocs(
-      collection(db, REPORTS_COLLECTION, report.id, 'slots')
-    );
-    if (snap.empty) {
-      const memMatch = currentCloudReports.find((r) => String(r.id) === String(report.id));
-      if (memMatch && memMatch.slots?.length) return memMatch;
-      return report;
+    let parentSnap;
+    try {
+      parentSnap = await getDocFromServer(reportRef);
+    } catch {
+      parentSnap = await getDoc(reportRef);
     }
 
-    const fetchedSlots = snap.docs
+    let slotSnap;
+    try {
+      slotSnap = await getDocsFromServer(slotsColRef);
+    } catch {
+      slotSnap = await getDocs(slotsColRef);
+    }
+
+    const baseFromParent = parentSnap.exists()
+      ? mapCloudDocSnapToReport(
+          report.id,
+          parentSnap.data() as Record<string, unknown>,
+          report
+        )
+      : report;
+
+    if (slotSnap.empty) {
+      if (localMatch && localMatch.slots?.some((s) => Boolean(s.img || s.desc.trim()))) {
+        return { ...baseFromParent, slots: localMatch.slots };
+      }
+      return baseFromParent;
+    }
+
+    const fetchedSlots = slotSnap.docs
       .map((d) => {
         const data = d.data() as { slotIndex?: number; img?: string; desc?: string };
         const idNum = parseInt(d.id.replace(/\D/g, ''), 10);
-        const slotIndex = typeof data.slotIndex === 'number' ? data.slotIndex : (isNaN(idNum) ? 0 : idNum);
+        const slotIndex =
+          typeof data.slotIndex === 'number'
+            ? data.slotIndex
+            : isNaN(idNum)
+              ? 0
+              : idNum;
         return {
           slotIndex,
           img: typeof data.img === 'string' ? data.img : '',
@@ -467,23 +614,25 @@ export async function loadReportWithSlots(
         desc: d.desc,
       }));
 
-    const hydrated: FieldDocReport = {
-      ...report,
-      slots: fetchedSlots.length > 0 ? fetchedSlots : (report.slots?.length ? report.slots : [createBlankSlot()]),
+    const hydrated: FieldDocReport = normalizeLegacyFieldDocDefaults({
+      ...baseFromParent,
+      slots:
+        fetchedSlots.length > 0
+          ? fetchedSlots
+          : baseFromParent.slots?.length
+            ? baseFromParent.slots
+            : [createBlankSlot()],
+      slotCount: fetchedSlots.length > 0 ? fetchedSlots.length : baseFromParent.slotCount,
+      filledCount: fetchedSlots.filter((s) => Boolean(s.img)).length,
       syncStatus: 'synced',
-    };
+    });
 
-    const cIdx = currentCloudReports.findIndex((r) => String(r.id) === String(hydrated.id));
-    if (cIdx >= 0) {
-      currentCloudReports[cIdx] = hydrated;
-    }
+    upsertInMemoryCloudReport(hydrated);
+    upsertSingleLocalReport(hydrated);
 
     return hydrated;
   } catch (error) {
-    const memMatch = currentCloudReports.find((r) => String(r.id) === String(report.id));
-    if (memMatch && memMatch.slots?.length) return memMatch;
     handleFirestoreError(error, OperationType.LIST, slotsPath);
-    return report;
   }
 }
 
@@ -502,9 +651,15 @@ function mapCloudDocSnapToReport(
   const isStaleCache =
     Boolean(cachedLocal) && cloudUpdated > (cachedLocal?.updated || 0);
 
+  const cachedHasContent = Boolean(
+    cachedLocal &&
+      cachedLocal.slots.length > 0 &&
+      cachedLocal.slots.some((s) => Boolean(s.img || s.desc.trim()))
+  );
+
   const slots: FieldDocSlot[] =
-    cachedLocal && cachedLocal.slots.length > 0 && cachedLocal.slots.some((s) => Boolean(s.img || s.desc.trim()))
-      ? cachedLocal.slots
+    cachedHasContent && (!isStaleCache || cachedLocal!.slots.length === slotCount)
+      ? cachedLocal!.slots
       : Array.from({ length: slotCount }, createBlankSlot);
 
   return normalizeLegacyFieldDocDefaults({
@@ -543,10 +698,6 @@ async function hydrateStaleReportsInBackground(
   for (const item of reportsToHydrate) {
     try {
       const hydrated = await loadReportWithSlots(item.report);
-      const cIdx = currentCloudReports.findIndex((r) => String(r.id) === String(hydrated.id));
-      if (cIdx >= 0) {
-        currentCloudReports[cIdx] = hydrated;
-      }
       anyHydrated = true;
       if (item.notifyOpenEditor) {
         callbacks?.onRemoteReportUpdated?.(hydrated);
@@ -572,21 +723,51 @@ export async function refreshTeamArchiveFromServer(): Promise<FieldDocReport[]> 
   );
 
   try {
-    let snap;
+    let teamSnap;
     try {
-      snap = await getDocsFromServer(teamQuery);
+      teamSnap = await getDocsFromServer(teamQuery);
     } catch {
-      snap = await getDocs(teamQuery);
+      teamSnap = await getDocs(teamQuery);
     }
 
-    const localBeforeMerge = currentCloudReports.length > 0 ? currentCloudReports : getSanitizedLocalReports();
-    const localById = new Map(localBeforeMerge.map((r) => [String(r.id), r]));
+    const user = getCurrentAuthUser();
+    let ownerSnap = null;
+    if (user && user.emailVerified && user.uid) {
+      const ownerQuery = query(
+        collection(firestore, REPORTS_COLLECTION),
+        where('ownerUid', '==', user.uid)
+      );
+      try {
+        ownerSnap = await getDocsFromServer(ownerQuery);
+      } catch {
+        try {
+          ownerSnap = await getDocs(ownerQuery);
+        } catch {
+          ownerSnap = null;
+        }
+      }
+    }
+
+    const localList = getSanitizedLocalReports();
+    const localById = new Map<string, FieldDocReport>();
+    for (const r of localList) {
+      if (r.id) localById.set(String(r.id), r);
+    }
+    for (const r of currentCloudReports) {
+      if (r.id) {
+        const prev = localById.get(String(r.id));
+        if (!prev || (r.updated || 0) >= (prev.updated || 0)) {
+          localById.set(String(r.id), r);
+        }
+      }
+    }
+
     const cloudIds = new Set<string>();
     const toHydrate: Array<{ report: FieldDocReport; notifyOpenEditor: boolean }> = [];
     const activeOpenId = activeCallbacks?.getActiveOpenReportId?.() ?? null;
 
-    const cloudList: FieldDocReport[] = snap.docs.map((docSnap) => {
-      const data = docSnap.data() as Record<string, unknown>;
+    const mapDoc = (docSnap: { id: string; data: () => Record<string, unknown> }) => {
+      const data = docSnap.data();
       const id = String(data.id || docSnap.id);
       cloudIds.add(id);
       const cachedLocal = localById.get(id);
@@ -599,10 +780,18 @@ export async function refreshTeamArchiveFromServer(): Promise<FieldDocReport[]> 
         toHydrate.push({ report: mapped, notifyOpenEditor: isOpen });
       }
       return mapped;
-    });
+    };
+
+    teamCloudReports = teamSnap.docs.map(mapDoc);
+    if (ownerSnap) {
+      privateCloudReports = ownerSnap.docs
+        .map(mapDoc)
+        .filter((r) => r.visibility === 'private');
+    }
+    rebuildCurrentCloudReports();
 
     const remoteDeleted: Array<{ id: string; title: string }> = [];
-    for (const prevLocal of localBeforeMerge) {
+    for (const prevLocal of localList) {
       const lid = String(prevLocal.id || '');
       if (
         lid &&
@@ -614,9 +803,9 @@ export async function refreshTeamArchiveFromServer(): Promise<FieldDocReport[]> 
       }
     }
 
-    currentCloudReports = cloudList;
-    const merged = mergeLocalAndCloudReports(localBeforeMerge, cloudList, {
+    const merged = mergeLocalAndCloudReports(localList, currentCloudReports, {
       pruneDeletedSynced: true,
+      deletedIds: selfDeletedIds,
     });
     persistLocalReportsSafely(merged);
     activeCallbacks?.onReportsMerged(merged);
@@ -635,8 +824,10 @@ export async function refreshTeamArchiveFromServer(): Promise<FieldDocReport[]> 
 export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
   stopOnlineFirebaseSync();
   activeCallbacks = callbacks;
+  initialLocalSyncAttempted = false;
 
-  callbacks.onReportsMerged([...currentCloudReports]);
+  // Immediately emit locally cached & merged reports so existing local archives never vanish
+  callbacks.onReportsMerged(FieldDocStorageEngine.getReports());
 
   const firestore = db;
   if (!firestore) {
@@ -649,13 +840,66 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
 
   void testConnection();
 
+  const processSnapshotUpdate = (fromCache: boolean) => {
+    rebuildCurrentCloudReports();
+    const localList = getSanitizedLocalReports();
+    const merged = mergeLocalAndCloudReports(localList, currentCloudReports, {
+      pruneDeletedSynced: !fromCache,
+      deletedIds: selfDeletedIds,
+    });
+    persistLocalReportsSafely(merged);
+
+    const user = getCurrentAuthUser();
+    const actorUid = resolveActorUid(user);
+    callbacks.onStatusChange({
+      mode: 'connected',
+      label: user?.displayName ? `Team Online (${user.displayName})` : 'Team Online Active',
+      room: 'team',
+      userEmail: user?.email || undefined,
+      uid: actorUid,
+    });
+    callbacks.onReportsMerged(merged);
+  };
+
   if (auth) {
     activeAuthUnsub = onAuthStateChanged(auth, async (user) => {
       currentSignedInUser = user;
-      if (user && user.emailVerified && navigator.onLine) {
-        try {
-          await upsertUserPrivateProfile(user);
-        } catch {}
+      stopPrivateSnapshotListener();
+
+      if (user && user.emailVerified) {
+        if (navigator.onLine) {
+          try {
+            await upsertUserPrivateProfile(user);
+          } catch {
+            // Ignore profile sync failure
+          }
+        }
+        const ownerQuery = query(
+          collection(firestore, REPORTS_COLLECTION),
+          where('ownerUid', '==', user.uid)
+        );
+        activePrivateSnapshotUnsub = onSnapshot(
+          ownerQuery,
+          (snapshot) => {
+            const localById = new Map(
+              getSanitizedLocalReports().map((r) => [String(r.id), r])
+            );
+            for (const r of currentCloudReports) {
+              if (r.id) localById.set(String(r.id), r);
+            }
+            privateCloudReports = snapshot.docs
+              .map((docSnap) => {
+                const data = docSnap.data() as Record<string, unknown>;
+                const id = String(data.id || docSnap.id);
+                return mapCloudDocSnapToReport(id, data, localById.get(id));
+              })
+              .filter((r) => r.visibility === 'private');
+            processSnapshotUpdate(snapshot.metadata.fromCache);
+          },
+          () => {
+            // Keep team listener active even if private listener fails
+          }
+        );
       }
     });
   }
@@ -667,26 +911,56 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
 
   activeSnapshotUnsub = onSnapshot(
     teamQuery,
-    async (snapshot) => {
-      const existingById = new Map(currentCloudReports.map((r) => [String(r.id), r]));
-      const cloudList: FieldDocReport[] = snapshot.docs.map((docSnap) => {
+    (snapshot) => {
+      const localList = getSanitizedLocalReports();
+      const cacheById = new Map<string, FieldDocReport>();
+      for (const r of localList) {
+        if (r.id) cacheById.set(String(r.id), r);
+      }
+      for (const r of currentCloudReports) {
+        if (r.id) {
+          const prev = cacheById.get(String(r.id));
+          if (!prev || (r.updated || 0) >= (prev.updated || 0)) {
+            cacheById.set(String(r.id), r);
+          }
+        }
+      }
+
+      const toHydrate: Array<{ report: FieldDocReport; notifyOpenEditor: boolean }> = [];
+      const activeOpenId = callbacks.getActiveOpenReportId?.() ?? null;
+      const cloudIds = new Set<string>();
+
+      teamCloudReports = snapshot.docs.map((docSnap) => {
         const data = docSnap.data() as Record<string, unknown>;
         const id = String(data.id || docSnap.id);
-        const cached = existingById.get(id);
-        return mapCloudDocSnapToReport(id, data, cached);
+        cloudIds.add(id);
+        const cached = cacheById.get(id);
+        const mapped = mapCloudDocSnapToReport(id, data, cached);
+        const isRemoteNewer =
+          Boolean(cached && (mapped.updated || 0) > (cached.updated || 0)) &&
+          selfSavedTimestamps.get(id) !== mapped.updated;
+        const isOpen = activeOpenId === id;
+        if (isRemoteNewer && (!snapshot.metadata.fromCache || isOpen)) {
+          toHydrate.push({ report: mapped, notifyOpenEditor: isOpen });
+        }
+        return mapped;
       });
 
-      currentCloudReports = cloudList;
-      const user = getCurrentAuthUser();
-      const actorUid = resolveActorUid(user);
-      callbacks.onStatusChange({
-        mode: 'connected',
-        label: user?.displayName ? `Team Online (${user.displayName})` : 'Team Online Active',
-        room: 'team',
-        userEmail: user?.email || undefined,
-        uid: actorUid,
-      });
-      callbacks.onReportsMerged([...currentCloudReports]);
+      processSnapshotUpdate(snapshot.metadata.fromCache);
+
+      if (!snapshot.metadata.fromCache) {
+        if (toHydrate.length > 0) {
+          void hydrateStaleReportsInBackground(toHydrate, callbacks);
+        }
+        if (!initialLocalSyncAttempted) {
+          initialLocalSyncAttempted = true;
+          void syncLocalArchiveToCloud(cloudIds).then((res) => {
+            if (res.uploadedCount > 0) {
+              callbacks.onLocalMigrated?.(res.uploadedCount);
+            }
+          });
+        }
+      }
     },
     (error) => {
       callbacks.onStatusChange({
@@ -696,7 +970,9 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
       callbacks.onError?.('Unable to load Online Archive.');
       try {
         handleFirestoreError(error, OperationType.LIST, REPORTS_COLLECTION);
-      } catch {}
+      } catch {
+        // Logged inside handleFirestoreError
+      }
     }
   );
 }
@@ -707,46 +983,79 @@ export const FieldDocStorageEngine = {
       ? String(report.id).replace(/[^a-zA-Z0-9_\-]/g, '_')
       : generateFieldDocId();
 
-    const baseSaved: FieldDocReport = {
+    const nowMs = Date.now();
+    const localDraft: FieldDocReport = normalizeLegacyFieldDocDefaults({
       ...report,
       id: safeId,
-      updated: Date.now(),
+      updated: nowMs,
       visibility: report.visibility || 'team',
-      syncStatus: 'synced',
-    };
+      slotCount: report.slots?.length || 1,
+      filledCount: (report.slots || []).filter((s) => Boolean(s.img)).length,
+      syncStatus: 'local-only',
+    });
 
-    const idx = currentCloudReports.findIndex((x) => String(x.id) === baseSaved.id);
-    if (idx >= 0) currentCloudReports[idx] = baseSaved;
-    else currentCloudReports.unshift(baseSaved);
-    activeCallbacks?.onReportsMerged([...currentCloudReports]);
+    // Save locally immediately so work is never lost even offline
+    upsertSingleLocalReport(localDraft);
+    activeCallbacks?.onReportsMerged(FieldDocStorageEngine.getReports());
 
     const firestore = db;
-    const actorUid = resolveActorUid(getCurrentAuthUser());
-    if (firestore) {
-      void writeReportAndSlotsToFirestore(baseSaved, actorUid, baseSaved.ownerUid)
-        .then((synced) => {
-          const rIdx = currentCloudReports.findIndex((x) => String(x.id) === synced.id);
-          if (rIdx >= 0) currentCloudReports[rIdx] = synced;
-          activeCallbacks?.onReportsMerged([...currentCloudReports]);
-        })
-        .catch(() => {});
+    if (!firestore || !navigator.onLine) {
+      return localDraft;
     }
 
-    return baseSaved;
+    const prevSave = inFlightReportSaves.get(safeId);
+    const runSave = async (): Promise<FieldDocReport> => {
+      if (prevSave) {
+        try {
+          await prevSave;
+        } catch {
+          // Proceed even if prior attempt failed
+        }
+      }
+
+      const actorUid = resolveActorUid(getCurrentAuthUser());
+      const synced = await writeReportAndSlotsToFirestore(
+        localDraft,
+        actorUid,
+        localDraft.ownerUid
+      );
+
+      upsertInMemoryCloudReport(synced);
+      upsertSingleLocalReport(synced);
+      activeCallbacks?.onReportsMerged(FieldDocStorageEngine.getReports());
+      return synced;
+    };
+
+    const savePromise = runSave();
+    inFlightReportSaves.set(safeId, savePromise);
+    try {
+      return await savePromise;
+    } finally {
+      if (inFlightReportSaves.get(safeId) === savePromise) {
+        inFlightReportSaves.delete(safeId);
+      }
+    }
   },
 
   getReports(): FieldDocReport[] {
-    return [...currentCloudReports];
+    return mergeLocalAndCloudReports(
+      getSanitizedLocalReports(),
+      currentCloudReports,
+      { deletedIds: selfDeletedIds }
+    );
   },
 
-  async deleteReport(id: string, visibility: 'team' | 'private' = 'team'): Promise<void> {
+  async deleteReport(id: string, _visibility: 'team' | 'private' = 'team'): Promise<void> {
     const targetId = String(id);
     selfDeletedIds.add(targetId);
-    currentCloudReports = currentCloudReports.filter((x) => String(x.id) !== targetId);
-    activeCallbacks?.onReportsMerged([...currentCloudReports]);
+    teamCloudReports = teamCloudReports.filter((x) => String(x.id) !== targetId);
+    privateCloudReports = privateCloudReports.filter((x) => String(x.id) !== targetId);
+    rebuildCurrentCloudReports();
+    removeSingleLocalReport(targetId);
+    activeCallbacks?.onReportsMerged(FieldDocStorageEngine.getReports());
 
     const firestore = db;
-    if (firestore) {
+    if (firestore && navigator.onLine) {
       const parentRef = doc(firestore, REPORTS_COLLECTION, targetId);
       try {
         const slotSnap = await getDocs(

@@ -198,9 +198,7 @@ export default function App() {
   const latestReportRef = useRef(fieldDocReport);
   latestReportRef.current = fieldDocReport;
   const activeDraftIdRef = useRef<string | null>(fieldDocReport.id);
-  const autoSaveTimerRef = useRef<number | null>(null);
   const deletedReportIdsRef = useRef<Set<string>>(new Set());
-  const skipNextAutoSaveRef = useRef<boolean>(false);
   const lastSyncedUpdatedRef = useRef<Map<string, number>>(new Map());
 
   const showToast = useCallback((message: string, isError = false) => {
@@ -234,7 +232,7 @@ export default function App() {
     }
   }, [meta, responses, customItems, itemOverrides, filter.equipmentCategory, filter.frequency]);
 
-  // Persist FieldDoc settings & auto-save active report when title is filled
+  // Persist FieldDoc user metadata preferences to localStorage
   useEffect(() => {
     try {
       window.localStorage.setItem(FDOC_KEYS.orgHeader, fieldDocReport.org);
@@ -250,60 +248,7 @@ export default function App() {
     } catch {
       // Ignore
     }
-
-    if (skipNextAutoSaveRef.current) {
-      skipNextAutoSaveRef.current = false;
-      return;
-    }
-
-    if (!fieldDocReport.title.trim()) return;
-    if (fieldDocReport.id) {
-      activeDraftIdRef.current = fieldDocReport.id;
-    } else if (!activeDraftIdRef.current) {
-      activeDraftIdRef.current = generateFieldDocId();
-    }
-    const stableReport: FieldDocReport = fieldDocReport.id
-      ? fieldDocReport
-      : { ...fieldDocReport, id: activeDraftIdRef.current };
-
-    if (autoSaveTimerRef.current !== null) {
-      window.clearTimeout(autoSaveTimerRef.current);
-    }
-    autoSaveTimerRef.current = window.setTimeout(() => {
-      autoSaveTimerRef.current = null;
-      const targetId = String(stableReport.id || '');
-      if (targetId && deletedReportIdsRef.current.has(targetId)) {
-        return;
-      }
-      const liveReportToSave = getLiveReportWithSyncedDescriptions();
-      void FieldDocStorageEngine.saveReport(liveReportToSave)
-        .then((saved) => {
-          if (deletedReportIdsRef.current.has(String(saved.id))) {
-            return;
-          }
-          if (saved.id && typeof saved.updated === 'number') {
-            lastSyncedUpdatedRef.current.set(String(saved.id), saved.updated);
-          }
-          activeDraftIdRef.current = saved.id;
-          setFieldDocReport((prev) => {
-            if (prev.id === saved.id) return prev;
-            skipNextAutoSaveRef.current = true;
-            return { ...prev, id: saved.id };
-          });
-          setArchiveReports(FieldDocStorageEngine.getReports());
-        })
-        .catch(() => {
-          setArchiveReports(FieldDocStorageEngine.getReports());
-        });
-    }, 1000);
-
-    return () => {
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current);
-        autoSaveTimerRef.current = null;
-      }
-    };
-  }, [fieldDocReport]);
+  }, [fieldDocReport.org, fieldDocReport.site, fieldDocReport.wmLoc, fieldDocReport.wmGps]);
 
   // Initialize Built-In Online Firebase Sync & Online/Offline GPS handlers
   useEffect(() => {
@@ -330,7 +275,6 @@ export default function App() {
             activeDraftIdRef.current || latestReportRef.current.id || ''
           );
           if (currentOpenId !== remoteId) return;
-          if (autoSaveTimerRef.current !== null) return;
 
           const currentKnownUpdated = Math.max(
             latestReportRef.current.updated || 0,
@@ -339,7 +283,6 @@ export default function App() {
           if ((remoteReport.updated || 0) <= currentKnownUpdated) return;
 
           lastSyncedUpdatedRef.current.set(remoteId, remoteReport.updated || 0);
-          skipNextAutoSaveRef.current = true;
           activeDraftIdRef.current = remoteId;
           setFieldDocReport(
             normalizeLegacyFieldDocDefaults(
@@ -360,10 +303,6 @@ export default function App() {
             }
           }
           if (closedOpenDraftTitle !== null) {
-            if (autoSaveTimerRef.current !== null) {
-              window.clearTimeout(autoSaveTimerRef.current);
-              autoSaveTimerRef.current = null;
-            }
             activeDraftIdRef.current = null;
             setFieldDocReport(loadInitialFieldDocReport());
             showToast(
@@ -387,15 +326,6 @@ export default function App() {
       setIsOnline(true);
       showToast('Connected to internet. Syncing Team Archive...');
       startOnlineSync();
-      const current = latestReportRef.current;
-      if (current.title.trim()) {
-        try {
-          const saved = await FieldDocStorageEngine.saveReport(current);
-          setFieldDocReport((prev) => ({ ...prev, id: saved.id }));
-        } catch {
-          // Local copy already saved
-        }
-      }
       await syncLocalArchiveToCloud();
       setArchiveReports(FieldDocStorageEngine.getReports());
     };
@@ -741,6 +671,13 @@ export default function App() {
   const handleSelectModule = useCallback((mod: ActiveAppModule) => {
     setActiveModule(mod);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (mod === 'archive' && typeof navigator !== 'undefined' && navigator.onLine) {
+      void refreshTeamArchiveFromServer()
+        .then((merged) => setArchiveReports(merged))
+        .catch(() => {
+          setArchiveReports(FieldDocStorageEngine.getReports());
+        });
+    }
   }, []);
 
   const handleFetchGps = useCallback(async () => {
@@ -809,10 +746,6 @@ export default function App() {
   );
 
   const resetFieldDocNow = useCallback(() => {
-    if (autoSaveTimerRef.current !== null) {
-      window.clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = null;
-    }
     activeDraftIdRef.current = null;
     setFieldDocReport(loadInitialFieldDocReport());
     showToast('FieldDoc workspace has been reset.');
@@ -837,28 +770,30 @@ export default function App() {
   }, [fieldDocReport, resetFieldDocNow]);
 
   const getLiveReportWithSyncedDescriptions = useCallback((): FieldDocReport => {
-    const current = { ...fieldDocReport };
+    const base = latestReportRef.current;
+    const current: FieldDocReport = {
+      ...base,
+      slots: Array.isArray(base.slots) ? base.slots.map((s) => ({ ...s })) : [],
+    };
     if (typeof document !== 'undefined') {
       const textareas = document.querySelectorAll('textarea[data-slot-index]');
-      if (textareas.length > 0 && current.slots && current.slots.length > 0) {
-        const nextSlots = [...current.slots];
+      if (textareas.length > 0 && current.slots.length > 0) {
         textareas.forEach((ta) => {
           if (ta instanceof HTMLTextAreaElement) {
             const idxStr = ta.getAttribute('data-slot-index');
             const idx = idxStr !== null ? parseInt(idxStr, 10) : -1;
-            if (idx >= 0 && idx < nextSlots.length) {
-              nextSlots[idx] = {
-                ...nextSlots[idx],
+            if (idx >= 0 && idx < current.slots.length) {
+              current.slots[idx] = {
+                ...current.slots[idx],
                 desc: ta.value,
               };
             }
           }
         });
-        current.slots = nextSlots;
       }
     }
     return current;
-  }, [fieldDocReport]);
+  }, []);
 
   const handleSaveFieldDocArchive = useCallback(async () => {
     if (busyFieldDocExport) return;
@@ -867,10 +802,6 @@ export default function App() {
       showToast('Please enter a job title first.', true);
       document.getElementById('fdoc-job-title')?.focus();
       return;
-    }
-    if (autoSaveTimerRef.current !== null) {
-      window.clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = null;
     }
     if (!liveReport.id && !activeDraftIdRef.current) {
       activeDraftIdRef.current = generateFieldDocId();
@@ -886,7 +817,6 @@ export default function App() {
         lastSyncedUpdatedRef.current.set(String(saved.id), saved.updated);
       }
       activeDraftIdRef.current = saved.id;
-      skipNextAutoSaveRef.current = true;
       setFieldDocReport(saved);
       setArchiveReports(FieldDocStorageEngine.getReports());
       if (saved.syncStatus === 'synced') {
@@ -911,10 +841,6 @@ export default function App() {
         document.getElementById('fdoc-job-title')?.focus();
         return;
       }
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current);
-        autoSaveTimerRef.current = null;
-      }
       if (!liveReport.id && !activeDraftIdRef.current) {
         activeDraftIdRef.current = generateFieldDocId();
       }
@@ -924,12 +850,17 @@ export default function App() {
 
       setBusyFieldDocExport(true);
       try {
-        const saved = await FieldDocStorageEngine.saveReport(reportToSave);
+        let saved: FieldDocReport;
+        try {
+          saved = await FieldDocStorageEngine.saveReport(reportToSave);
+        } catch {
+          // Even if cloud save fails momentarily, local copy is saved and export can proceed
+          saved = reportToSave;
+        }
         if (saved.id && typeof saved.updated === 'number') {
           lastSyncedUpdatedRef.current.set(String(saved.id), saved.updated);
         }
         activeDraftIdRef.current = saved.id;
-        skipNextAutoSaveRef.current = true;
         setFieldDocReport(saved);
         setArchiveReports(FieldDocStorageEngine.getReports());
         const filename = await exportFieldDocFile(saved, kind);
@@ -961,7 +892,6 @@ export default function App() {
           lastSyncedUpdatedRef.current.set(String(cloned.id), cloned.updated);
         }
         activeDraftIdRef.current = cloned.id;
-        skipNextAutoSaveRef.current = true;
         setFieldDocReport({
           ...cloned,
           org: cloned.org || DEFAULT_FIELDDOC_ORG,
@@ -987,7 +917,6 @@ export default function App() {
           lastSyncedUpdatedRef.current.set(String(cloned.id), cloned.updated);
         }
         activeDraftIdRef.current = cloned.id;
-        skipNextAutoSaveRef.current = true;
         setFieldDocReport(cloned);
         setActiveModule('fielddoc');
       } finally {
@@ -1007,30 +936,17 @@ export default function App() {
           setConfirmState(null);
           if (!item.id) return;
           const deletedId = String(item.id);
-          const isCurrentDraft =
-            activeDraftIdRef.current === deletedId ||
-            String(latestReportRef.current.id) === deletedId;
           deletedReportIdsRef.current.add(deletedId);
-          if (isCurrentDraft && autoSaveTimerRef.current !== null) {
-            window.clearTimeout(autoSaveTimerRef.current);
-            autoSaveTimerRef.current = null;
-          }
           void FieldDocStorageEngine.deleteReport(
             deletedId,
             item.visibility || 'team'
           )
             .then(() => {
-              setArchiveReports((prev) =>
-                prev.filter((r) => String(r.id) !== deletedId)
-              );
+              setArchiveReports(FieldDocStorageEngine.getReports());
               if (
                 activeDraftIdRef.current === deletedId ||
                 String(latestReportRef.current.id) === deletedId
               ) {
-                if (autoSaveTimerRef.current !== null) {
-                  window.clearTimeout(autoSaveTimerRef.current);
-                  autoSaveTimerRef.current = null;
-                }
                 activeDraftIdRef.current = null;
                 setFieldDocReport(loadInitialFieldDocReport());
               }

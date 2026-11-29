@@ -160,6 +160,23 @@ export function parseDateRangeToIsoPair(dateStr: string): { start: string; end: 
     }
   }
 
+  // Pattern 1b: Day-first same-month range: "11-13 November 2026" or "11 – 13 November, 2026"
+  const dayFirstSameMonth = /^(\d{1,2})\s*[-–—]\s*(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/.exec(trimmed);
+  if (dayFirstSameMonth) {
+    const d1 = Number(dayFirstSameMonth[1]);
+    const d2 = Number(dayFirstSameMonth[2]);
+    const mIdx = findEnglishMonthIndex(dayFirstSameMonth[3]);
+    const year = Number(dayFirstSameMonth[4]);
+    if (mIdx >= 0) {
+      const mm = String(mIdx + 1).padStart(2, '0');
+      const s = `${year}-${mm}-${String(d1).padStart(2, '0')}`;
+      const e = `${year}-${mm}-${String(d2).padStart(2, '0')}`;
+      if (parseStrictIsoDate(s) && parseStrictIsoDate(e)) {
+        return s <= e ? { start: s, end: e } : { start: e, end: s };
+      }
+    }
+  }
+
   // Pattern 2: Same-year cross-month range: "November 29 - December 2, 2026"
   const crossMonthMatch = /^([A-Za-z]+)\s+(\d{1,2})\s*[-–—]\s*([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/.exec(trimmed);
   if (crossMonthMatch) {
@@ -722,10 +739,11 @@ export function mergeLocalAndCloudReports(
     const cloudSlots = Array.isArray(cloud.slots) ? cloud.slots : [];
     const existingSlots = existing && Array.isArray(existing.slots) ? existing.slots : [];
 
-    const cloudHasImages = cloudSlots.some((s) => Boolean(s.img));
+    const cloudHasAnyContent = cloudSlots.some((s) => Boolean(s.img || s.desc.trim()));
+    const existingHasAnyContent = existingSlots.some((s) => Boolean(s.img || s.desc.trim()));
 
     const resolvedSlots =
-      cloudHasImages || existingSlots.length === 0
+      cloudHasAnyContent || !existingHasAnyContent
         ? cloudSlots
         : existingSlots;
 

@@ -43,9 +43,9 @@
         },
         "date": {
           "type": "string",
-          "description": "ISO date YYYY-MM-DD.",
+          "description": "Execution date (ISO YYYY-MM-DD or manual multi-day date text).",
           "minLength": 1,
-          "maxLength": 32
+          "maxLength": 80
         },
         "wmOn": {
           "type": "boolean",

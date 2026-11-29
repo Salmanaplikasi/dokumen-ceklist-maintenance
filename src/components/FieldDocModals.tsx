@@ -21,7 +21,7 @@ interface ConfirmModalProps {
 export function FieldDocConfirmModal({
   isOpen,
   message,
-  confirmLabel = 'Lanjutkan',
+  confirmLabel = 'Continue',
   onCancel,
   onConfirm,
 }: ConfirmModalProps) {
@@ -56,7 +56,7 @@ export function FieldDocConfirmModal({
             onClick={onCancel}
             className="flex-1 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-sm cursor-pointer"
           >
-            Batal
+            Cancel
           </button>
           <button
             type="button"
@@ -122,17 +122,17 @@ export function FieldDocProfileModal({
             </div>
             <div>
               <h3 id="fdoc-prof-title" className="text-base font-extrabold text-slate-900">
-                Identitas Pelapor &amp; Keterangan
+                Reporter Profile &amp; Role
               </h3>
               <p className="text-xs text-slate-600">
-                Digunakan pada watermark foto, ekspor dokumen, dan Arsip Tim.
+                Displayed on photo watermarks, exported documents, and Team Archive.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup modal profil"
+            aria-label="Close profile modal"
             className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -141,23 +141,23 @@ export function FieldDocProfileModal({
 
         <div className="space-y-3">
           <label className="block space-y-1.5">
-            <span className="text-xs font-bold text-slate-700">Nama / Inisial Teknisi</span>
+            <span className="text-xs font-bold text-slate-700">Technician Name / Initials</span>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Contoh: M. Salman. A"
+              placeholder="e.g. M. Salman. A"
               className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-bold text-slate-700">Jabatan / Keterangan</span>
+            <span className="text-xs font-bold text-slate-700">Role / Department</span>
             <input
               type="text"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="Contoh: Teknisi Lapangan"
+              placeholder="e.g. Field Technician"
               className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
@@ -169,16 +169,16 @@ export function FieldDocProfileModal({
             onClick={onClose}
             className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-sm cursor-pointer"
           >
-            Batal
+            Cancel
           </button>
           <button
             type="button"
             onClick={() =>
-              onSave(name.trim() || 'M. Salman. A', email.trim() || 'Teknisi Lapangan')
+              onSave(name.trim() || 'M. Salman. A', email.trim() || 'Field Technician')
             }
             className="min-h-[44px] px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm cursor-pointer"
           >
-            Simpan Profil
+            Save Profile
           </button>
         </div>
       </div>
@@ -240,17 +240,17 @@ export function FieldDocCloudModal({
             </div>
             <div>
               <h3 id="fdoc-cloud-title" className="text-base font-extrabold text-slate-900">
-                Status Sinkronisasi Online Tim (Firebase)
+                Team Online Sync Status (Firebase)
               </h3>
               <p className="text-xs text-slate-600">
-                Penyimpanan online gratis aktif otomatis untuk seluruh pengguna tim tanpa perlu login.
+                Free online shared storage is active automatically for all team members with zero login required.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup status sinkronisasi"
+            aria-label="Close sync status"
             className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -266,7 +266,7 @@ export function FieldDocCloudModal({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              Status Koneksi
+              Connection Status
             </span>
             <span
               className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
@@ -284,22 +284,22 @@ export function FieldDocCloudModal({
 
           <p className="text-xs text-slate-700 leading-relaxed">
             {isConnected
-              ? 'Arsip Tim terhubung langsung ke cloud database bersama. Seluruh laporan lokal yang masih tersimpan di perangkat tidak akan dihapus dan otomatis diunggah ke online.'
-              : 'Perangkat sedang offline atau koneksi terputus sementara. Laporan tetap aman di cache perangkat dan otomatis disinkronkan saat internet aktif kembali.'}
+              ? 'Team Archive is connected live to the shared cloud database. Existing local reports on this device are preserved and automatically synced online.'
+              : 'Your device is offline or temporarily disconnected. Reports remain safe in device cache and will automatically sync when internet reconnects.'}
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Tersimpan Online</p>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Saved Online</p>
             <p className="text-lg font-extrabold text-emerald-700 font-mono-num">
-              {syncedCount} Laporan
+              {syncedCount} Report(s)
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Menunggu Sync Lokal</p>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Pending Local Sync</p>
             <p className="text-lg font-extrabold text-amber-700 font-mono-num">
-              {localOnlyCount} Laporan
+              {localOnlyCount} Report(s)
             </p>
           </div>
         </div>
@@ -317,15 +317,15 @@ export function FieldDocCloudModal({
             />
             <span>
               {syncBusy
-                ? 'Menyinkronkan Arsip Lokal...'
-                : 'Sinkronkan Arsip Lokal Sekarang'}
+                ? 'Syncing Local Archives...'
+                : 'Sync Local Archives Now'}
             </span>
           </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
           <span className="text-xs text-slate-500 font-medium">
-            Semua laporan dapat diakses langsung dari browser &amp; HP tim.
+            All reports are accessible from any team browser or mobile device.
           </span>
 
           <button
@@ -333,7 +333,7 @@ export function FieldDocCloudModal({
             onClick={onClose}
             className="min-h-[44px] px-5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-sm cursor-pointer"
           >
-            Tutup
+            Close
           </button>
         </div>
       </div>

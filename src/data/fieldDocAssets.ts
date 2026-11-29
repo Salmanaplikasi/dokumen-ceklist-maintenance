@@ -1,31 +1,40 @@
 export const DEFAULT_FIELDDOC_ORG =
+  'FACILITY MAINTENANCE & OPERATIONAL DOCUMENTATION REPORT';
+
+export const LEGACY_DEFAULT_FIELDDOC_ORG =
   'LAPORAN DOKUMENTASI PEMELIHARAAN & OPERASIONAL FASILITAS';
+
+export const DEFAULT_FIELDDOC_LOC = 'Main Facility Area';
+export const LEGACY_DEFAULT_FIELDDOC_LOC = 'Area Fasilitas Utama';
+
+export const DEFAULT_FIELDDOC_ROLE = 'Field Technician';
+export const LEGACY_DEFAULT_FIELDDOC_ROLE = 'Teknisi Lapangan';
 
 export const FIELDDOC_PER_PAGE = 12;
 
 export const FIELDDOC_DAYS = [
-  'Minggu',
-  'Senin',
-  'Selasa',
-  'Rabu',
-  'Kamis',
-  'Jumat',
-  'Sabtu',
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
 ] as const;
 
 export const FIELDDOC_MONTHS = [
-  'Januari',
-  'Februari',
-  'Maret',
+  'January',
+  'February',
+  'March',
   'April',
-  'Mei',
-  'Juni',
-  'Juli',
-  'Agustus',
+  'May',
+  'June',
+  'July',
+  'August',
   'September',
-  'Oktober',
+  'October',
   'November',
-  'Desember',
+  'December',
 ] as const;
 
 export const FIELDDOC_SYSTEMS = [
@@ -438,7 +447,7 @@ export const FIELDDOC_RAW_ASSETS: ReadonlyArray<readonly [number, string, string
   [15, 'TB-SS-10-01', 'ELV Room'],
   [15, 'TB-SS-11-01', 'ELV Room'],
   [15, 'TB-SS-12-01', 'ELV Room'],
-  [15, 'TB-SS-UB-01', 'Ruang Panel'],
+  [15, 'TB-SS-UB-01', 'Panel Room'],
   [16, 'SMS-OUT-01', 'Outdoor'],
   [16, 'HYDP-OUT-001', 'Outdoor'],
   [16, 'HYDP-OUT-002', ''],

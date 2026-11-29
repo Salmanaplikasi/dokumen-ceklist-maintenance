@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
+  Calendar,
   Camera,
   Check,
   Cloud,
@@ -31,8 +32,7 @@ import type {
 import {
   buildItemsList,
   filterAssetItems,
-  formatIndonesianFullDay,
-  todayIso,
+  formatEnglishFullDay,
 } from '../utils/fieldDocLogic.ts';
 import {
   getLastKnownOnlinePos,
@@ -87,6 +87,7 @@ export function FieldDocWorkspace({
 
   const orgInputRef = useRef<HTMLInputElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const datePickerRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -119,7 +120,7 @@ export function FieldDocWorkspace({
     e.target.value = '';
     if (!file) return;
 
-    onToast('Memproses foto & mencetak watermark lokasi...');
+    onToast('Processing photo & stamping location watermark...');
     try {
       const dataUrl = await shrinkPhotoWithWatermark(file, report);
       onUpdateReport((prev) => {
@@ -132,9 +133,9 @@ export function FieldDocWorkspace({
         }
         return { ...prev, slots: nextSlots };
       });
-      onToast('Foto berhasil dimasukkan dengan watermark lokasi.');
+      onToast('Photo added successfully with location watermark.');
     } catch {
-      onToast('Gagal membaca atau mengolah foto.', true);
+      onToast('Failed to read or process photo.', true);
     }
   };
 
@@ -180,7 +181,7 @@ export function FieldDocWorkspace({
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
             <span className="font-bold text-slate-900">FieldDoc Utility</span>
             <span aria-hidden="true">·</span>
-            <span>Auto-Sync Lokal &amp; Arsip Online Tim</span>
+            <span>Local Auto-Sync &amp; Online Team Archive</span>
             <span aria-hidden="true">·</span>
             <button
               type="button"
@@ -196,7 +197,7 @@ export function FieldDocWorkspace({
             </button>
           </div>
           <p className="text-xs sm:text-sm text-slate-600">
-            Dokumentasi foto lapangan dengan watermark GPS &amp; waktu otomatis, tersimpan online ke Arsip Tim dan siap ekspor ke Excel, Word, atau PDF.
+            Field photo documentation with automatic GPS &amp; timestamp watermark, synced online to Team Archive and ready to export to Excel, Word, or PDF.
           </p>
         </div>
 
@@ -220,7 +221,7 @@ export function FieldDocWorkspace({
             }`}
           >
             <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Status Sync</span>
+            <span>Sync Status</span>
           </button>
         </div>
       </section>
@@ -233,27 +234,27 @@ export function FieldDocWorkspace({
             onClick={() => scrollToSection('fdoc-kop')}
             className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-blue-600 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
           >
-            1. Kop &amp; Lokasi
+            1. Header &amp; Location
           </button>
           <button
             type="button"
             onClick={() => scrollToSection('fdoc-sheets')}
             className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-blue-600 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
           >
-            2. Dokumentasi Foto
+            2. Photo Documentation
           </button>
           <button
             type="button"
             onClick={() => scrollToSection('fdoc-export')}
             className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-blue-600 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
           >
-            3. Panel Export
+            3. Export Panel
           </button>
         </div>
 
         <div className="flex items-center gap-2.5">
           <span className="text-xs sm:text-sm font-semibold text-slate-700 tabular-nums">
-            Foto Terisi:{' '}
+            Photos Filled:{' '}
             <strong className="text-blue-700 font-mono-num">
               {filledCount}/{report.slots.length}
             </strong>
@@ -264,14 +265,14 @@ export function FieldDocWorkspace({
             className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Buat Baru / Reset</span>
+            <span>New / Reset</span>
           </button>
         </div>
       </div>
 
       {isEditingArchive && (
         <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-xs sm:text-sm text-amber-900 font-medium">
-          <strong>Mode Edit Arsip:</strong> Perubahan data dapat disimpan kembali ke Arsip Tim secara langsung.
+          <strong>Archive Edit Mode:</strong> Changes can be saved directly back to Team Archive.
         </div>
       )}
 
@@ -300,7 +301,7 @@ export function FieldDocWorkspace({
                           report.title ? 'text-slate-900' : 'text-slate-400 font-semibold'
                         }`}
                       >
-                        {report.title || 'Judul Pekerjaan'}
+                        {report.title || 'Job Title'}
                       </h2>
                     </div>
 
@@ -312,7 +313,7 @@ export function FieldDocWorkspace({
                       }}
                       className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold shrink-0 cursor-pointer"
                     >
-                      Ubah Kop
+                      Edit Header
                     </button>
                   </div>
 
@@ -320,7 +321,7 @@ export function FieldDocWorkspace({
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                     <label className="md:col-span-5 block space-y-1">
                       <span className="text-xs font-bold text-slate-700">
-                        Kop / Header Laporan Korporat
+                        Corporate Report Header / Letterhead
                       </span>
                       <input
                         ref={orgInputRef}
@@ -329,14 +330,14 @@ export function FieldDocWorkspace({
                         onChange={(e) =>
                           onUpdateReport((prev) => ({ ...prev, org: e.target.value }))
                         }
-                        placeholder="Ketik kop laporan Anda di sini..."
+                        placeholder="Enter your report header here..."
                         className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </label>
 
                     <label className="md:col-span-3 block space-y-1">
                       <span className="text-xs font-bold text-slate-700">
-                        Kode Lokasi / Site (Opsional)
+                        Location / Site Code (Optional)
                       </span>
                       <input
                         type="text"
@@ -347,32 +348,73 @@ export function FieldDocWorkspace({
                             site: e.target.value,
                           }))
                         }
-                        placeholder="Misal: BDX-CGK3A"
+                        placeholder="e.g. BDX-CGK3A"
                         className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </label>
 
-                    <label className="md:col-span-4 block space-y-1">
-                      <span className="text-xs font-bold text-slate-700">
-                        Tanggal Pelaksanaan
-                      </span>
-                      <div className="flex items-center gap-2">
+                    <div className="md:col-span-4 space-y-1">
+                      <label
+                        htmlFor="fdoc-execution-date"
+                        className="block text-xs font-bold text-slate-700"
+                      >
+                        Execution Date (Editable for Multi-Day)
+                      </label>
+                      <div className="flex items-center gap-1.5">
                         <input
-                          type="date"
+                          id="fdoc-execution-date"
+                          type="text"
+                          maxLength={80}
                           value={report.date}
                           onChange={(e) =>
                             onUpdateReport((prev) => ({
                               ...prev,
-                              date: e.target.value || todayIso(),
+                              date: e.target.value.slice(0, 80),
                             }))
                           }
-                          className="flex-1 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          placeholder="e.g. Nov 11 - Nov 13, 2026"
+                          className="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
-                        <span className="text-xs font-bold text-blue-700 whitespace-nowrap hidden sm:inline">
-                          {formatIndonesianFullDay(report.date)}
-                        </span>
+                        <div className="relative shrink-0">
+                          <input
+                            ref={datePickerRef}
+                            type="date"
+                            aria-label="Pick execution date from calendar"
+                            value={/^\d{4}-\d{2}-\d{2}$/.test(report.date.trim()) ? report.date.trim() : ''}
+                            onChange={(e) => {
+                              const picked = e.target.value;
+                              if (!picked) return;
+                              onUpdateReport((prev) => ({
+                                ...prev,
+                                date: picked,
+                              }));
+                            }}
+                            className="sr-only"
+                            tabIndex={-1}
+                          />
+                          <button
+                            type="button"
+                            title="Pick single date from calendar"
+                            aria-label="Pick single date from calendar"
+                            onClick={() => {
+                              const el = datePickerRef.current;
+                              if (!el) return;
+                              if (typeof el.showPicker === 'function') {
+                                el.showPicker();
+                              } else {
+                                el.click();
+                              }
+                            }}
+                            className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer"
+                          >
+                            <Calendar className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
-                    </label>
+                      <p className="text-[11px] font-semibold text-blue-700 truncate">
+                        {formatEnglishFullDay(report.date) || 'Type any date or multi-day range'}
+                      </p>
+                    </div>
                   </div>
 
                   {/* Equipment / Job Title Autocomplete + Manual Entry */}
@@ -381,7 +423,7 @@ export function FieldDocWorkspace({
                       htmlFor="fdoc-job-title"
                       className="block text-xs font-bold text-slate-700"
                     >
-                      Judul Pekerjaan / Tag Peralatan (Pilih dari Daftar atau Ketik Manual)
+                      Job Title / Equipment Tag (Select from List or Type Manually)
                     </label>
                     <div className="relative">
                       <Search
@@ -401,7 +443,7 @@ export function FieldDocWorkspace({
                           onUpdateReport((prev) => ({ ...prev, title: e.target.value }));
                           setDropdownOpen(true);
                         }}
-                        placeholder="Ketik nama sistem atau kode unit (mis. FCU-11.1, PAU-1, CHWP) atau judul kustom..."
+                        placeholder="Type system name or unit tag (e.g. FCU-11.1, PAU-1, CHWP) or custom title..."
                         className="w-full min-h-[46px] pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                       {report.title && (
@@ -410,7 +452,7 @@ export function FieldDocWorkspace({
                           onClick={() =>
                             onUpdateReport((prev) => ({ ...prev, title: '' }))
                           }
-                          aria-label="Hapus judul pekerjaan"
+                          aria-label="Clear job title"
                           className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
                         >
                           <X className="w-4 h-4" />
@@ -444,13 +486,13 @@ export function FieldDocWorkspace({
                             ))}
                             {overflowCount > 0 && (
                               <li className="px-3 py-1.5 text-xs text-slate-500">
-                                +{overflowCount} unit lainnya — lanjutkan ketik untuk mempersempit hasil
+                                +{overflowCount} more units — keep typing to narrow results
                               </li>
                             )}
                           </>
                         ) : (
                           <li className="px-3 py-2 text-xs text-slate-600">
-                            Ketik judul kustom jika pekerjaan belum masuk daftar peralatan.
+                            Type a custom title if this job is not listed in the equipment catalog.
                           </li>
                         )}
                       </ul>
@@ -487,8 +529,8 @@ export function FieldDocWorkspace({
                         )}
                         <span>
                           {isOnline
-                            ? 'Online (GPS Siap)'
-                            : 'Offline (Mengunci Lokasi Terakhir)'}
+                            ? 'Online (GPS Ready)'
+                            : 'Offline (Last Location Locked)'}
                         </span>
                       </span>
                     </div>
@@ -500,7 +542,7 @@ export function FieldDocWorkspace({
                     >
                       <label className="block space-y-1">
                         <span className="text-xs font-bold text-slate-700">
-                          Nama Lokasi / Area Ruangan (Muncul di Foto)
+                          Location / Room Name (Shown on Photo)
                         </span>
                         <input
                           type="text"
@@ -508,7 +550,7 @@ export function FieldDocWorkspace({
                           onChange={(e) =>
                             onUpdateReport((prev) => ({ ...prev, wmLoc: e.target.value }))
                           }
-                          placeholder="Contoh: Ruang Trafo A / Lantai 1"
+                          placeholder="e.g. Trafo Room A / Floor 1"
                           className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
                       </label>
@@ -518,7 +560,7 @@ export function FieldDocWorkspace({
                           htmlFor="fdoc-gps-in"
                           className="block text-xs font-bold text-slate-700"
                         >
-                          Titik Koordinat GPS (Auto-Lock Terakhir Saat Offline)
+                          GPS Coordinates (Auto-Lock Last Known When Offline)
                         </label>
                         <div className="flex gap-2">
                           <input
@@ -528,7 +570,7 @@ export function FieldDocWorkspace({
                             onChange={(e) =>
                               onUpdateReport((prev) => ({ ...prev, wmGps: e.target.value }))
                             }
-                            placeholder="Klik Ambil GPS atau ketik koordinat manual..."
+                            placeholder="Click Get GPS or type coordinates manually..."
                             className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                           />
                           <button
@@ -538,13 +580,13 @@ export function FieldDocWorkspace({
                             className="min-h-[44px] px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
                             <LocateFixed className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>{gpsLoading ? 'Mencari...' : 'Ambil GPS'}</span>
+                            <span>{gpsLoading ? 'Locating...' : 'Get GPS'}</span>
                           </button>
                         </div>
                         <p className="text-[11px] font-mono-num text-slate-500">
                           {cachedPos
-                            ? `Titik terakhir (${cachedPos.savedAt}): ${cachedPos.formatted}`
-                            : 'Klik "Ambil GPS" untuk mengunci koordinat lokasi secara otomatis.'}
+                            ? `Last saved (${cachedPos.savedAt}): ${cachedPos.formatted}`
+                            : 'Click "Get GPS" to automatically lock location coordinates.'}
                         </p>
                       </div>
                     </div>
@@ -556,10 +598,10 @@ export function FieldDocWorkspace({
                     {orgDisplay}
                   </p>
                   <h2 className="text-lg font-extrabold text-slate-900">
-                    {report.title || 'Judul Pekerjaan'}
+                    {report.title || 'Job Title'}
                   </h2>
                   <p className="text-xs font-semibold text-blue-700">
-                    {formatIndonesianFullDay(report.date)}
+                    {formatEnglishFullDay(report.date)}
                   </p>
                 </div>
               )}
@@ -576,7 +618,7 @@ export function FieldDocWorkspace({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono-num text-xs font-extrabold text-blue-800">
-                          DOK #{numStr}
+                          DOC #{numStr}
                         </span>
                         <button
                           type="button"
@@ -584,7 +626,7 @@ export function FieldDocWorkspace({
                           className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 hover:border-red-300 hover:bg-red-50 text-red-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Hapus Slot</span>
+                          <span>Delete Slot</span>
                         </button>
                       </div>
 
@@ -593,7 +635,7 @@ export function FieldDocWorkspace({
                           <>
                             <img
                               src={slot.img}
-                              alt={`Foto Dokumentasi #${numStr}`}
+                              alt={`Documentation Photo #${numStr}`}
                               className="w-full h-full object-cover block"
                             />
                             <div className="absolute inset-x-0 bottom-0 p-2 bg-slate-950/80 backdrop-blur-xs flex items-center gap-1.5">
@@ -603,7 +645,7 @@ export function FieldDocWorkspace({
                                 className="flex-1 min-h-[38px] px-2.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                               >
                                 <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Kamera</span>
+                                <span>Camera</span>
                               </button>
                               <button
                                 type="button"
@@ -611,12 +653,12 @@ export function FieldDocWorkspace({
                                 className="min-h-[38px] px-2.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                               >
                                 <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Galeri</span>
+                                <span>Gallery</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => onClearSlotImage(globalIdx)}
-                                aria-label={`Hapus foto ${numStr}`}
+                                aria-label={`Delete photo ${numStr}`}
                                 className="min-h-[38px] min-w-[38px] rounded-lg bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer"
                               >
                                 <X className="w-4 h-4" />
@@ -631,7 +673,7 @@ export function FieldDocWorkspace({
                               className="flex-1 rounded-lg border-2 border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50 bg-white text-slate-800 flex flex-col items-center justify-center gap-1.5 text-xs font-bold cursor-pointer transition-colors"
                             >
                               <Camera className="w-6 h-6 text-blue-700" aria-hidden="true" />
-                              <span>Ambil Kamera</span>
+                              <span>Take Photo</span>
                             </button>
                             <button
                               type="button"
@@ -639,7 +681,7 @@ export function FieldDocWorkspace({
                               className="flex-1 rounded-lg border-2 border-dashed border-slate-300 hover:border-blue-600 hover:bg-blue-50 bg-white text-slate-800 flex flex-col items-center justify-center gap-1.5 text-xs font-bold cursor-pointer transition-colors"
                             >
                               <FolderOpen className="w-6 h-6 text-slate-600" aria-hidden="true" />
-                              <span>Pilih Galeri</span>
+                              <span>Choose Gallery</span>
                             </button>
                           </div>
                         )}
@@ -661,8 +703,8 @@ export function FieldDocWorkspace({
                             return { ...prev, slots: nextSlots };
                           });
                         }}
-                        placeholder={`Tulis deskripsi pekerjaan / temuan teknis foto #${numStr}...`}
-                        aria-label={`Deskripsi foto ${numStr}`}
+                        placeholder={`Write work description / technical findings for photo #${numStr}...`}
+                        aria-label={`Photo description ${numStr}`}
                         className="w-full min-h-[68px] px-3 py-2 rounded-xl border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y"
                       />
                     </div>
@@ -671,7 +713,7 @@ export function FieldDocWorkspace({
               </div>
 
               <div className="text-right text-xs font-semibold text-slate-500 tabular-nums pt-1">
-                Halaman {pageIdx + 1} dari {pageCount}
+                Page {pageIdx + 1} of {pageCount}
               </div>
             </section>
           );
@@ -686,7 +728,7 @@ export function FieldDocWorkspace({
           className="w-full max-w-md min-h-[48px] px-6 py-3 rounded-xl border-2 border-dashed border-blue-700 bg-white hover:bg-blue-50 text-blue-800 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
         >
           <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>Tambah Slot Foto Dokumentasi</span>
+          <span>Add Photo Documentation Slot</span>
         </button>
       </div>
 
@@ -697,10 +739,10 @@ export function FieldDocWorkspace({
       >
         <div className="space-y-0.5">
           <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-            Ekspor Dokumentasi &amp; Simpan Arsip
+            Export Documentation &amp; Save Archive
           </h3>
           <p className="text-xs sm:text-sm text-slate-600">
-            Unduh foto &amp; deskripsi rapi dalam Excel (.xlsx), Word (.docx), atau PDF, serta simpan ke Arsip Tim online (tetap aman di perangkat saat offline).
+            Download cleanly formatted photos &amp; descriptions in Excel (.xlsx), Word (.docx), or PDF, and save to the online Team Archive (remains safe locally when offline).
           </p>
         </div>
 
@@ -712,7 +754,7 @@ export function FieldDocWorkspace({
             className="min-h-[48px] px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-bold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{busyExport ? 'Membuat...' : 'Export Excel (.xlsx)'}</span>
+            <span>{busyExport ? 'Exporting...' : 'Export Excel (.xlsx)'}</span>
           </button>
 
           <button
@@ -722,7 +764,7 @@ export function FieldDocWorkspace({
             className="min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{busyExport ? 'Membuat...' : 'Export Word (.docx)'}</span>
+            <span>{busyExport ? 'Exporting...' : 'Export Word (.docx)'}</span>
           </button>
 
           <button
@@ -732,7 +774,7 @@ export function FieldDocWorkspace({
             className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0F2942] hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{busyExport ? 'Membuat...' : 'Export PDF'}</span>
+            <span>{busyExport ? 'Exporting...' : 'Export PDF'}</span>
           </button>
 
           <button
@@ -746,7 +788,7 @@ export function FieldDocWorkspace({
             ) : (
               <Save className="w-4 h-4 shrink-0" aria-hidden="true" />
             )}
-            <span>Simpan ke Arsip</span>
+            <span>Save to Archive</span>
           </button>
         </div>
       </section>

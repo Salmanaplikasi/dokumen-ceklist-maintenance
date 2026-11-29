@@ -9,7 +9,11 @@ import {
   Plus,
 } from 'lucide-react';
 import { checklistData } from './data/checklistData';
-import { DEFAULT_FIELDDOC_ORG } from './data/fieldDocAssets';
+import {
+  DEFAULT_FIELDDOC_LOC,
+  DEFAULT_FIELDDOC_ORG,
+  DEFAULT_FIELDDOC_ROLE,
+} from './data/fieldDocAssets';
 import {
   ChecklistItemOverride,
   ChecklistResponse,
@@ -49,6 +53,7 @@ import {
   createBlankSlot,
   createFreshFieldDocReport,
   generateFieldDocId,
+  normalizeLegacyFieldDocDefaults,
   todayIso,
 } from './utils/fieldDocLogic';
 import {
@@ -123,10 +128,10 @@ function loadInitialFieldDocReport(): FieldDocReport {
   return createFreshFieldDocReport({
     org: readLocalPref(FDOC_KEYS.orgHeader, DEFAULT_FIELDDOC_ORG),
     site: readLocalPref(FDOC_KEYS.sitePrefix, ''),
-    wmLoc: readLocalPref(FDOC_KEYS.wmLoc, 'Area Fasilitas Utama'),
+    wmLoc: readLocalPref(FDOC_KEYS.wmLoc, DEFAULT_FIELDDOC_LOC),
     wmGps: typeof window !== 'undefined' ? getInitialGpsString() : '',
     author: readLocalPref(FDOC_KEYS.engineerName, 'M. Salman. A'),
-    email: readLocalPref(FDOC_KEYS.engineerEmail, 'Teknisi Lapangan'),
+    email: readLocalPref(FDOC_KEYS.engineerEmail, DEFAULT_FIELDDOC_ROLE),
     date: todayIso(),
   });
 }
@@ -167,7 +172,7 @@ export default function App() {
   );
   const [cloudStatus, setCloudStatus] = useState<CloudConnectionState>({
     mode: 'local',
-    label: 'Penyimpanan Lokal',
+    label: 'Local Storage',
   });
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -314,7 +319,7 @@ export default function App() {
         onLocalMigrated: (uploadedCount) => {
           setArchiveReports(FieldDocStorageEngine.getReports());
           showToast(
-            `${uploadedCount} arsip lokal otomatis disinkronkan ke Arsip Tim Online.`
+            `${uploadedCount} local archive report(s) automatically synced to Online Team Archive.`
           );
         },
         onRemoteReportUpdated: (remoteReport) => {
@@ -335,8 +340,12 @@ export default function App() {
           lastSyncedUpdatedRef.current.set(remoteId, remoteReport.updated || 0);
           skipNextAutoSaveRef.current = true;
           activeDraftIdRef.current = remoteId;
-          setFieldDocReport(JSON.parse(JSON.stringify(remoteReport)) as FieldDocReport);
-          showToast(`Laporan "${remoteReport.title || 'Tanpa Judul'}" diperbarui oleh tim.`);
+          setFieldDocReport(
+            normalizeLegacyFieldDocDefaults(
+              JSON.parse(JSON.stringify(remoteReport)) as FieldDocReport
+            )
+          );
+          showToast(`Report "${remoteReport.title || 'Untitled'}" was updated by a team member.`);
         },
         onRemoteReportDeleted: (deletedItems) => {
           const currentOpenId = String(
@@ -357,11 +366,11 @@ export default function App() {
             activeDraftIdRef.current = null;
             setFieldDocReport(loadInitialFieldDocReport());
             showToast(
-              `Laporan "${closedOpenDraftTitle}" telah dihapus oleh anggota tim lain.`
+              `Report "${closedOpenDraftTitle}" was deleted by another team member.`
             );
           } else if (deletedItems.length > 0) {
             showToast(
-              `${deletedItems.length} laporan dihapus dari Arsip Tim oleh anggota lain.`
+              `${deletedItems.length} report(s) deleted from Team Archive by another team member.`
             );
           }
         },
@@ -375,7 +384,7 @@ export default function App() {
 
     const handleOnline = async () => {
       setIsOnline(true);
-      showToast('Terhubung ke internet. Menyinkronkan Arsip Tim...');
+      showToast('Connected to internet. Syncing Team Archive...');
       startOnlineSync();
       const current = latestReportRef.current;
       if (current.title.trim()) {
@@ -394,7 +403,7 @@ export default function App() {
       setIsOnline(false);
       setCloudStatus((prev) =>
         prev.mode === 'connected'
-          ? { mode: 'disconnected', label: 'Offline (Arsip Lokal Tersimpan)' }
+          ? { mode: 'disconnected', label: 'Offline (Local Archive Saved)' }
           : prev
       );
       const cached = getLastKnownOnlinePos();
@@ -408,7 +417,7 @@ export default function App() {
 
     const handleOfflineReady = () => {
       setOfflineReady(true);
-      showToast('Aplikasi sudah tersimpan di cache & siap dipakai offline.');
+      showToast('App cached and ready for offline use.');
     };
 
     window.addEventListener('online', handleOnline);
@@ -724,7 +733,7 @@ export default function App() {
     }));
     setActiveModule('fielddoc');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToast('Dialihkan ke FieldDoc Foto dengan info unit dari Checklist.');
+    showToast('Switched to FieldDoc Photo with unit info from Checklist.');
   }, [filter.equipmentCategory, meta, showToast]);
 
   // --- FieldDoc Handlers ---
@@ -753,25 +762,25 @@ export default function App() {
       ...prev,
       slots: [...prev.slots, createBlankSlot()],
     }));
-    showToast('1 slot foto baru ditambahkan.');
+    showToast('1 new photo slot added.');
   }, [showToast]);
 
   const handleRemoveFieldDocSlot = useCallback(
     (index: number) => {
       if (fieldDocReport.slots.length <= 1) {
-        showToast('Minimal harus ada 1 slot foto.', true);
+        showToast('At least 1 photo slot is required.', true);
         return;
       }
       setConfirmState({
-        message: `Hapus Slot Foto #${index + 1} beserta isinya?`,
-        confirmLabel: 'Hapus Slot',
+        message: `Delete Photo Slot #${index + 1} and its contents?`,
+        confirmLabel: 'Delete Slot',
         onConfirm: () => {
           setFieldDocReport((prev) => ({
             ...prev,
             slots: prev.slots.filter((_, idx) => idx !== index),
           }));
           setConfirmState(null);
-          showToast('Slot foto berhasil dihapus.');
+          showToast('Photo slot deleted.');
         },
       });
     },
@@ -781,8 +790,8 @@ export default function App() {
   const handleClearFieldDocSlotImage = useCallback(
     (index: number) => {
       setConfirmState({
-        message: `Hapus gambar pada Foto #${index + 1}?`,
-        confirmLabel: 'Hapus Foto',
+        message: `Delete image from Photo #${index + 1}?`,
+        confirmLabel: 'Delete Photo',
         onConfirm: () => {
           setFieldDocReport((prev) => ({
             ...prev,
@@ -791,7 +800,7 @@ export default function App() {
             ),
           }));
           setConfirmState(null);
-          showToast('Foto berhasil dihapus.');
+          showToast('Photo deleted.');
         },
       });
     },
@@ -805,7 +814,7 @@ export default function App() {
     }
     activeDraftIdRef.current = null;
     setFieldDocReport(loadInitialFieldDocReport());
-    showToast('Lembar kerja FieldDoc telah di-reset.');
+    showToast('FieldDoc workspace has been reset.');
   }, [showToast]);
 
   const handleResetFieldDocWorkspace = useCallback(() => {
@@ -817,8 +826,8 @@ export default function App() {
       return;
     }
     setConfirmState({
-      message: 'Mulai lembar kerja FieldDoc baru? Data yang belum disimpan akan dibersihkan.',
-      confirmLabel: 'Buat Baru',
+      message: 'Start a new FieldDoc workspace? Unsaved changes will be cleared.',
+      confirmLabel: 'Start New',
       onConfirm: () => {
         setConfirmState(null);
         resetFieldDocNow();
@@ -829,7 +838,7 @@ export default function App() {
   const handleSaveFieldDocArchive = useCallback(async () => {
     if (busyFieldDocExport) return;
     if (!fieldDocReport.title.trim()) {
-      showToast('Harap isi judul pekerjaan terlebih dahulu.', true);
+      showToast('Please enter a job title first.', true);
       document.getElementById('fdoc-job-title')?.focus();
       return;
     }
@@ -855,12 +864,12 @@ export default function App() {
       setFieldDocReport(saved);
       setArchiveReports(FieldDocStorageEngine.getReports());
       if (saved.syncStatus === 'synced') {
-        showToast('Laporan tersimpan online ke Arsip Tim!');
+        showToast('Report saved online to Team Archive!');
       } else {
-        showToast('Laporan tersimpan aman di arsip lokal (otomatis sinkron saat online).');
+        showToast('Report saved safely in local archive (auto-syncs when online).');
       }
     } catch {
-      showToast('Gagal menyimpan laporan ke cloud, arsip lokal tetap aman.', true);
+      showToast('Failed to save report to cloud; local archive remains safe.', true);
       setArchiveReports(FieldDocStorageEngine.getReports());
     } finally {
       setBusyFieldDocExport(false);
@@ -871,7 +880,7 @@ export default function App() {
     async (kind: 'docx' | 'pdf' | 'xlsx') => {
       if (busyFieldDocExport) return;
       if (!fieldDocReport.title.trim()) {
-        showToast('Harap isi judul pekerjaan terlebih dahulu.', true);
+        showToast('Please enter a job title first.', true);
         document.getElementById('fdoc-job-title')?.focus();
         return;
       }
@@ -903,9 +912,9 @@ export default function App() {
             : kind === 'xlsx'
               ? 'Excel (.xlsx)'
               : 'PDF';
-        showToast(`Laporan ${label} berhasil diunduh: ${filename}`);
+        showToast(`${label} report downloaded: ${filename}`);
       } catch {
-        showToast('Gagal membuat file export FieldDoc.', true);
+        showToast('Failed to generate FieldDoc export file.', true);
       } finally {
         setBusyFieldDocExport(false);
       }
@@ -918,7 +927,9 @@ export default function App() {
       setLoadingArchiveId(item.id);
       try {
         const hydrated = await loadReportWithSlots(item);
-        const cloned: FieldDocReport = JSON.parse(JSON.stringify(hydrated));
+        const cloned = normalizeLegacyFieldDocDefaults(
+          JSON.parse(JSON.stringify(hydrated)) as FieldDocReport
+        );
         if (cloned.id && typeof cloned.updated === 'number') {
           lastSyncedUpdatedRef.current.set(String(cloned.id), cloned.updated);
         }
@@ -927,16 +938,18 @@ export default function App() {
         setFieldDocReport({
           ...cloned,
           org: cloned.org || DEFAULT_FIELDDOC_ORG,
-          wmLoc: cloned.wmLoc || readLocalPref(FDOC_KEYS.wmLoc, 'Area Fasilitas Utama'),
+          wmLoc: cloned.wmLoc || readLocalPref(FDOC_KEYS.wmLoc, DEFAULT_FIELDDOC_LOC),
           wmGps: cloned.wmGps || getInitialGpsString(),
           wmOn: cloned.wmOn === undefined ? true : cloned.wmOn,
         });
         setActiveModule('fielddoc');
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        showToast('Laporan arsip berhasil dimuat ke editor.');
+        showToast('Archived report loaded into editor.');
       } catch {
-        showToast('Gagal memuat foto arsip online, membuka data cache lokal.', true);
-        const cloned: FieldDocReport = JSON.parse(JSON.stringify(item));
+        showToast('Failed to load online photos; opening local cached data.', true);
+        const cloned = normalizeLegacyFieldDocDefaults(
+          JSON.parse(JSON.stringify(item)) as FieldDocReport
+        );
         if (cloned.id && typeof cloned.updated === 'number') {
           lastSyncedUpdatedRef.current.set(String(cloned.id), cloned.updated);
         }
@@ -953,10 +966,10 @@ export default function App() {
 
   const handleDeleteArchivedReport = useCallback(
     (item: FieldDocReport) => {
-      const label = item.title || 'Tanpa Judul';
+      const label = item.title || 'Untitled Report';
       setConfirmState({
-        message: `Hapus laporan "${label}" dari Arsip?`,
-        confirmLabel: 'Hapus Laporan',
+        message: `Delete report "${label}" from Archive?`,
+        confirmLabel: 'Delete Report',
         onConfirm: () => {
           setConfirmState(null);
           if (!item.id) return;
@@ -988,12 +1001,12 @@ export default function App() {
                 activeDraftIdRef.current = null;
                 setFieldDocReport(loadInitialFieldDocReport());
               }
-              showToast('Laporan berhasil dihapus dari Arsip.');
+              showToast('Report deleted from Archive.');
             })
             .catch(() => {
               deletedReportIdsRef.current.delete(deletedId);
               showToast(
-                'Gagal menghapus laporan dari server online. Periksa koneksi internet Anda.',
+                'Failed to delete report from online server. Please check your internet connection.',
                 true
               );
             });
@@ -1013,7 +1026,7 @@ export default function App() {
       }
       setFieldDocReport((prev) => ({ ...prev, author: name, email }));
       setIsFieldDocProfileOpen(false);
-      showToast('Profil Pelapor berhasil disimpan.');
+      showToast('Reporter profile saved.');
     },
     [showToast]
   );
@@ -1026,14 +1039,14 @@ export default function App() {
       await refreshTeamArchiveFromServer();
       setArchiveReports(FieldDocStorageEngine.getReports());
       if (uploadedCount > 0) {
-        showToast(`${uploadedCount} arsip lokal berhasil diunggah ke Arsip Online Tim.`);
+        showToast(`${uploadedCount} local archive report(s) uploaded to Online Team Archive.`);
       } else if (failedCount > 0) {
         showToast(
-          'Sebagian arsip belum dapat disinkronkan. Periksa koneksi internet Anda.',
+          'Some reports could not be synced yet. Please check your internet connection.',
           true
         );
       } else {
-        showToast('Arsip Tim berhasil disegarkan & tersinkronisasi online.');
+        showToast('Team Archive refreshed & synced online.');
       }
     } finally {
       setSyncBusy(false);
@@ -1114,7 +1127,7 @@ export default function App() {
             }`}
           >
             <FolderArchive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Arsip ({archiveReports.length})</span>
+            <span>Archive ({archiveReports.length})</span>
           </button>
         </div>
 

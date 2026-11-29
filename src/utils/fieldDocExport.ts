@@ -20,8 +20,10 @@ import { DEFAULT_FIELDDOC_ORG, FIELDDOC_PER_PAGE } from '../data/fieldDocAssets.
 import type { FieldDocReport, FieldDocSlot } from '../types/fielddoc.ts';
 import {
   estimateWrappedLineCount,
-  formatIndonesianFullDay,
+  formatEnglishFullDay,
+  normalizeLegacyFieldDocDefaults,
   sanitizeFieldDocFilename,
+  todayIso,
   wrapCanvasLines,
 } from './fieldDocLogic.ts';
 import { coverImageCanvas } from './fieldDocWatermark.ts';
@@ -71,8 +73,9 @@ function normalizeDocxLines(text: string, maxChunk = 34): string[] {
 }
 
 export async function buildFieldDocDocxBlob(
-  report: FieldDocReport
+  rawReport: FieldDocReport
 ): Promise<Blob> {
+  const report = normalizeLegacyFieldDocDefaults(rawReport);
   const np = Math.max(1, Math.ceil(report.slots.length / FIELDDOC_PER_PAGE));
   const kids: Array<Paragraph | Table> = [];
   const cellBorder = { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' };
@@ -81,6 +84,7 @@ export async function buildFieldDocDocxBlob(
     (report.org || DEFAULT_FIELDDOC_ORG).trim() || DEFAULT_FIELDDOC_ORG;
   const authorLine =
     (report.author || 'M. Salman. A') + (report.email ? ` (${report.email})` : '');
+  const formattedDate = formatEnglishFullDay(report.date || todayIso());
 
   const run = (text: string, opts: Record<string, unknown> = {}) =>
     new TextRun({ text, font: 'Calibri', size: 18, color: '0F172A', ...opts });
@@ -97,7 +101,7 @@ export async function buildFieldDocDocxBlob(
       new Paragraph({
         spacing: { after: 60 },
         children: [
-          run(report.title || 'Laporan Dokumentasi Pekerjaan', {
+          run(report.title || 'Work Documentation Report', {
             bold: true,
             size: 28,
             color: '0F172A',
@@ -109,7 +113,7 @@ export async function buildFieldDocDocxBlob(
         border: { bottom: { style: BorderStyle.SINGLE, size: 12, color: '1E40AF' } },
         children: [
           runMuted(
-            `Tanggal: ${formatIndonesianFullDay(report.date)}   |   Lokasi: ${report.wmLoc || '-'}   |   Pelapor: ${authorLine}`
+            `Date: ${formattedDate}   |   Location: ${report.wmLoc || '-'}   |   Prepared by: ${authorLine}`
           ),
         ],
       })
@@ -135,7 +139,7 @@ export async function buildFieldDocDocxBlob(
               shading: { fill: 'EFF6FF' },
               spacing: { before: 20, after: 80 },
               children: [
-                run(`FOTO DOKUMENTASI #${globalIdx + 1}`, {
+                run(`PHOTO DOCUMENTATION #${globalIdx + 1}`, {
                   bold: true,
                   size: 16,
                   color: '1E40AF',
@@ -164,12 +168,12 @@ export async function buildFieldDocDocxBlob(
               new Paragraph({
                 alignment: AlignmentType.CENTER,
                 spacing: { before: 160, after: 160 },
-                children: [runMuted('[ Tanpa Foto ]', { italics: true, size: 15 })],
+                children: [runMuted('[ No Photo ]', { italics: true, size: 15 })],
               })
             );
           }
 
-          const descText = (s.desc || 'Tidak ada catatan deskripsi.').trim();
+          const descText = (s.desc || 'No description notes.').trim();
           normalizeDocxLines(descText).forEach((line) => {
             children.push(
               new Paragraph({
@@ -228,7 +232,7 @@ export async function buildFieldDocDocxBlob(
               new Paragraph({
                 alignment: AlignmentType.RIGHT,
                 children: [
-                  runMuted(`${headerOrgText}  |  Halaman `),
+                  runMuted(`${headerOrgText}  |  Page `),
                   new TextRun({
                     children: [PageNumber.CURRENT],
                     font: 'Calibri',
@@ -253,19 +257,21 @@ export async function buildFieldDocDocxBlob(
  * strict fixed column widths, and dynamically computed row heights so photo descriptions never clip.
  */
 export async function buildFieldDocExcelBlob(
-  report: FieldDocReport
+  rawReport: FieldDocReport
 ): Promise<Blob> {
+  const report = normalizeLegacyFieldDocDefaults(rawReport);
   const headerOrgText =
     (report.org || DEFAULT_FIELDDOC_ORG).trim() || DEFAULT_FIELDDOC_ORG;
   const authorLine =
     (report.author || 'M. Salman. A') + (report.email ? ` (${report.email})` : '');
-  const titleText = report.title.trim() || 'Laporan Dokumentasi Pekerjaan';
+  const titleText = report.title.trim() || 'Work Documentation Report';
+  const formattedDate = formatEnglishFullDay(report.date || todayIso());
 
   const wb = new ExcelJS.Workbook();
   wb.creator = report.author || 'FieldDoc Utility';
   wb.created = new Date();
 
-  const ws = wb.addWorksheet('Dokumentasi Foto', {
+  const ws = wb.addWorksheet('Photo Documentation', {
     views: [{ showGridLines: true }],
     pageSetup: {
       paperSize: 9, // A4 Portrait
@@ -284,7 +290,7 @@ export async function buildFieldDocExcelBlob(
       },
     },
     headerFooter: {
-      oddFooter: `&L${headerOrgText.slice(0, 60)}&RHalaman &P dari &N`,
+      oddFooter: `&L${headerOrgText.slice(0, 60)}&RPage &P of &N`,
     },
   });
 
@@ -322,7 +328,7 @@ export async function buildFieldDocExcelBlob(
 
   // --- Row 3: Metadata Bar ---
   ws.mergeCells('A3:C3');
-  const metaText = `Tanggal: ${formatIndonesianFullDay(report.date)}   |   Lokasi: ${report.wmLoc || '-'}   |   Pelapor: ${authorLine}`;
+  const metaText = `Date: ${formattedDate}   |   Location: ${report.wmLoc || '-'}   |   Prepared by: ${authorLine}`;
   ws.getRow(3).height = Math.max(22, estimateWrappedLineCount(metaText, 86) * 14 + 8);
   const metaCell = ws.getCell('A3');
   metaCell.value = metaText;
@@ -374,7 +380,7 @@ export async function buildFieldDocExcelBlob(
       }
 
       // 1. Header Cell
-      hCell.value = `FOTO DOKUMENTASI #${globalIdx + 1}`;
+      hCell.value = `PHOTO DOCUMENTATION #${globalIdx + 1}`;
       hCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF1E40AF' } };
       hCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
       hCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
@@ -407,13 +413,13 @@ export async function buildFieldDocExcelBlob(
           editAs: 'oneCell',
         });
       } else {
-        pCell.value = '[ Tanpa Foto ]';
+        pCell.value = '[ No Photo ]';
         pCell.font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF94A3B8' } };
         pCell.alignment = { vertical: 'middle', horizontal: 'center' };
       }
 
       // 3. Description Cell (strictly wrapped + dynamic row height)
-      const descText = (slot.desc || 'Tidak ada catatan deskripsi.').trim();
+      const descText = (slot.desc || 'No description notes.').trim();
       dCell.value = descText;
       dCell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF1E293B' } };
       dCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
@@ -448,7 +454,8 @@ export async function buildFieldDocExcelBlob(
  * to strictly contain its wrapped description lines inside the card border, paginating safely
  * before touching the page footer.
  */
-export async function buildFieldDocPdfBlob(report: FieldDocReport): Promise<Blob> {
+export async function buildFieldDocPdfBlob(rawReport: FieldDocReport): Promise<Blob> {
+  const report = normalizeLegacyFieldDocDefaults(rawReport);
   const K = 2;
   const PW = 794;
   const PH = 1123;
@@ -468,7 +475,8 @@ export async function buildFieldDocPdfBlob(report: FieldDocReport): Promise<Blob
     (report.org || DEFAULT_FIELDDOC_ORG).trim() || DEFAULT_FIELDDOC_ORG;
   const authorLine =
     (report.author || 'M. Salman. A') + (report.email ? ` (${report.email})` : '');
-  const metaString = `Tanggal: ${formatIndonesianFullDay(report.date)}   |   Lokasi: ${report.wmLoc || '-'}   |   Pelapor: ${authorLine}`;
+  const formattedDate = formatEnglishFullDay(report.date || todayIso());
+  const metaString = `Date: ${formattedDate}   |   Location: ${report.wmLoc || '-'}   |   Prepared by: ${authorLine}`;
 
   const renderedPages: HTMLCanvasElement[] = [];
 
@@ -481,7 +489,7 @@ export async function buildFieldDocPdfBlob(report: FieldDocReport): Promise<Blob
     c.width = PW * K;
     c.height = PH * K;
     const x = c.getContext('2d');
-    if (!x) throw new Error('Canvas 2D tidak tersedia.');
+    if (!x) throw new Error('Canvas 2D is unavailable.');
     x.scale(K, K);
 
     x.fillStyle = '#ffffff';
@@ -507,7 +515,7 @@ export async function buildFieldDocPdfBlob(report: FieldDocReport): Promise<Blob
     x.font = `bold 15.5px ${PDF_FONT}`;
     const titleLines = wrapCanvasLines(
       (txt) => x.measureText(txt).width,
-      report.title || 'Laporan Dokumentasi Pekerjaan',
+      report.title || 'Work Documentation Report',
       PW - 2 * M
     ).slice(0, 2);
     titleLines.forEach((l, i) => x.fillText(l, M, yTitleStart + i * 19));
@@ -558,7 +566,7 @@ export async function buildFieldDocPdfBlob(report: FieldDocReport): Promise<Blob
     const rowWrapped = row.map(({ slot }) =>
       wrapCanvasLines(
         (txt) => pageObj.ctx.measureText(txt).width,
-        (slot.desc || 'Tidak ada catatan deskripsi.').trim(),
+        (slot.desc || 'No description notes.').trim(),
         iw - 6
       )
     );
@@ -606,7 +614,7 @@ export async function buildFieldDocPdfBlob(report: FieldDocReport): Promise<Blob
 
       x.fillStyle = '#1e40af';
       x.font = `bold 8.5px ${PDF_FONT}`;
-      x.fillText(`FOTO DOKUMENTASI #${globalIdx + 1}`, x0 + 6, y0 + 13);
+      x.fillText(`PHOTO DOCUMENTATION #${globalIdx + 1}`, x0 + 6, y0 + 13);
 
       // 4:3 Image Box
       const imgY = y0 + CARD_HDR_H + IMG_TOP_GAP;
@@ -627,7 +635,7 @@ export async function buildFieldDocPdfBlob(report: FieldDocReport): Promise<Blob
         x.fillStyle = '#94a3b8';
         x.font = `italic 9px ${PDF_FONT}`;
         x.textAlign = 'center';
-        x.fillText('[ Tanpa Foto ]', x0 + cw / 2, imgY + ih / 2 + 3);
+        x.fillText('[ No Photo ]', x0 + cw / 2, imgY + ih / 2 + 3);
         x.textAlign = 'left';
       }
 
@@ -673,7 +681,7 @@ export async function buildFieldDocPdfBlob(report: FieldDocReport): Promise<Blob
       x.textAlign = 'left';
       x.fillText(headerOrgText.slice(0, 72), M, PH - 20);
       x.textAlign = 'right';
-      x.fillText(`Halaman ${idx + 1} dari ${totalPages}`, PW - M, PH - 20);
+      x.fillText(`Page ${idx + 1} of ${totalPages}`, PW - M, PH - 20);
       x.textAlign = 'left';
     }
 

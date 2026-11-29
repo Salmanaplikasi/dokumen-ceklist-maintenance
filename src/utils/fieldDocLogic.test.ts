@@ -7,9 +7,10 @@ import {
   createFreshFieldDocReport,
   filterArchiveReports,
   filterAssetItems,
-  formatIndonesianDate,
-  formatIndonesianFullDay,
+  formatEnglishDate,
+  formatEnglishFullDay,
   mergeLocalAndCloudReports,
+  normalizeLegacyFieldDocDefaults,
   parseCloudAutoConnectParam,
   sanitizeFieldDocFilename,
   sanitizeLocalReports,
@@ -40,19 +41,25 @@ test('filterAssetItems supports multi-token search and manual fallback tracking'
   assert.ok(matches.every((m) => m.l.includes('chwp') && m.l.includes('chiller')));
 });
 
-test('Indonesian date formatters render expected strings', () => {
-  assert.equal(formatIndonesianDate('2026-11-26'), '26 November 2026');
-  assert.equal(formatIndonesianFullDay('2026-11-26'), 'Kamis, 26 November 2026');
+test('English date formatters render ISO dates in English and preserve manual multi-day date text verbatim', () => {
+  assert.equal(formatEnglishDate('2026-11-26'), 'November 26, 2026');
+  assert.equal(formatEnglishFullDay('2026-11-26'), 'Thursday, November 26, 2026');
+  assert.equal(formatEnglishDate('Nov 11 - Nov 13, 2026'), 'Nov 11 - Nov 13, 2026');
+  assert.equal(formatEnglishFullDay('Nov 11 - Nov 13, 2026'), 'Nov 11 - Nov 13, 2026');
 });
 
-test('sanitizeFieldDocFilename normalizes title and extension safely', () => {
+test('sanitizeFieldDocFilename normalizes title, multi-day date ranges, and extension safely', () => {
   assert.equal(
     sanitizeFieldDocFilename('Chilled Water Pump / CHWP-01', '2026-11-26', 'docx'),
-    'Laporan_Dokumentasi_Chilled_Water_Pump_CHWP-01_2026-11-26.docx'
+    'Documentation_Report_Chilled_Water_Pump_CHWP-01_2026-11-26.docx'
   );
   assert.equal(
     sanitizeFieldDocFilename('', '2026-11-26', 'pdf'),
-    'Laporan_Dokumentasi_Teknis_2026-11-26.pdf'
+    'Documentation_Report_Technical_2026-11-26.pdf'
+  );
+  assert.equal(
+    sanitizeFieldDocFilename('PM CLCT', '11/11/2026 - 13/11/2026', 'xlsx'),
+    'Documentation_Report_PM_CLCT_11-11-2026_-_13-11-2026.xlsx'
   );
 });
 
@@ -316,6 +323,88 @@ test('mergeLocalAndCloudReports prunes remotely deleted synced reports while pre
   const updatedRow = merged.find((r) => r.id === 'rep_active');
   assert.equal(updatedRow?.title, 'Diedit User Lain');
   assert.equal(updatedRow?.slots[0]?.desc, 'Baru dari tim');
+});
+
+test('clampFieldDocReportForCloud preserves manual multi-day dates up to 80 chars and normalizes legacy defaults', async () => {
+  const { normalizeLegacyFieldDocDefaults } = await import('./fieldDocLogic');
+  const {
+    LEGACY_DEFAULT_FIELDDOC_ORG,
+    LEGACY_DEFAULT_FIELDDOC_LOC,
+    LEGACY_DEFAULT_FIELDDOC_ROLE,
+    DEFAULT_FIELDDOC_ORG,
+    DEFAULT_FIELDDOC_LOC,
+    DEFAULT_FIELDDOC_ROLE,
+  } = await import('../data/fieldDocAssets');
+
+  const multiDay = 'November 11 - November 14, 2026 (Day 1 - Day 4 Shutdown)';
+  const legacyReport = createFreshFieldDocReport({
+    org: LEGACY_DEFAULT_FIELDDOC_ORG,
+    wmLoc: LEGACY_DEFAULT_FIELDDOC_LOC,
+    email: LEGACY_DEFAULT_FIELDDOC_ROLE,
+    title: 'PM Annually CLCT',
+    date: multiDay,
+  });
+
+  const normalized = normalizeLegacyFieldDocDefaults(legacyReport);
+  assert.equal(normalized.org, DEFAULT_FIELDDOC_ORG);
+  assert.equal(normalized.wmLoc, DEFAULT_FIELDDOC_LOC);
+  assert.equal(normalized.email, DEFAULT_FIELDDOC_ROLE);
+
+  const clamped = clampFieldDocReportForCloud(normalized, 'team_test');
+  assert.equal(clamped.date, multiDay);
+
+  const over80 = 'A'.repeat(100);
+  const clampedLong = clampFieldDocReportForCloud({ ...normalized, date: over80 }, 'team_test');
+  assert.equal(clampedLong.date.length, 80);
+
+  // Custom user-entered values are never overwritten
+  const custom = normalizeLegacyFieldDocDefaults(
+    createFreshFieldDocReport({ org: 'PT Custom Utility', wmLoc: 'Substation B', email: 'Lead Eng' })
+  );
+  assert.equal(custom.org, 'PT Custom Utility');
+  assert.equal(custom.wmLoc, 'Substation B');
+  assert.equal(custom.email, 'Lead Eng');
+});
+
+test('Word (.docx) and Excel (.xlsx) builders output 100% English headers and preserve multi-day dates', async () => {
+  const JSZip = (await import('jszip')).default;
+  const { buildFieldDocDocxBlob, buildFieldDocExcelBlob } = await import('./fieldDocExport');
+
+  const report = createFreshFieldDocReport({
+    title: 'Chiller Plant Maintenance',
+    site: 'BDX CGK3A',
+    date: 'Nov 11 - Nov 13, 2026',
+    author: 'M. Salman. A & Putu',
+    email: 'Supervision Division',
+  });
+  report.slots = [{ img: '', desc: '' }];
+
+  const docxBlob = await buildFieldDocDocxBlob(report);
+  const docxZip = await JSZip.loadAsync(await docxBlob.arrayBuffer());
+  const docXml = await docxZip.file('word/document.xml')?.async('string');
+  assert.ok(docXml);
+  assert.ok(docXml.includes('FACILITY MAINTENANCE &amp; OPERATIONAL DOCUMENTATION REPORT'));
+  assert.ok(docXml.includes('Nov 11 - Nov 13, 2026'));
+  assert.ok(docXml.includes('Location:'));
+  assert.ok(docXml.includes('Prepared by:'));
+  assert.ok(docXml.includes('PHOTO DOCUMENTATION #1'));
+  assert.ok(docXml.includes('[ No Photo ]'));
+  assert.ok(docXml.includes('No description notes.'));
+  assert.equal(docXml.includes('Pelapor:'), false);
+  assert.equal(docXml.includes('Tanggal:'), false);
+
+  const xlsxBlob = await buildFieldDocExcelBlob(report);
+  const xlsxZip = await JSZip.loadAsync(await xlsxBlob.arrayBuffer());
+  const sheetXml = (await xlsxZip.file('xl/worksheets/sheet1.xml')?.async('string')) || '';
+  const sharedStringsXml = (await xlsxZip.file('xl/sharedStrings.xml')?.async('string')) || '';
+  const workbookXml = (await xlsxZip.file('xl/workbook.xml')?.async('string')) || '';
+  const combinedXlsxXml = `${workbookXml}\n${sharedStringsXml}\n${sheetXml}`;
+  assert.ok(combinedXlsxXml.includes('Photo Documentation'));
+  assert.ok(combinedXlsxXml.includes('Nov 11 - Nov 13, 2026'));
+  assert.ok(combinedXlsxXml.includes('PHOTO DOCUMENTATION #1'));
+  assert.ok(combinedXlsxXml.includes('[ No Photo ]'));
+  assert.ok(combinedXlsxXml.includes('No description notes.'));
+  assert.equal(combinedXlsxXml.includes('DOKUMENTASI FOTO'), false);
 });
 
 

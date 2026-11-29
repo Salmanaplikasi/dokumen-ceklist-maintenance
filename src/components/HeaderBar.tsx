@@ -35,7 +35,7 @@ export function HeaderBar({
 
         {/* Zone 2: Clean single-line text module links (Desktop) */}
         <nav
-          aria-label="Navigasi modul utama"
+          aria-label="Main module navigation"
           className="hidden md:flex items-center gap-6 h-full text-sm font-semibold"
         >
           <button
@@ -59,7 +59,7 @@ export function HeaderBar({
                 : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
-            FieldDoc Foto
+            FieldDoc Photo
           </button>
 
           <button
@@ -71,7 +71,7 @@ export function HeaderBar({
                 : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
-            <span>Arsip Tim</span>
+            <span>Team Archive</span>
             <span className="font-mono-num text-xs text-slate-500">({archiveCount})</span>
           </button>
         </nav>
@@ -108,7 +108,7 @@ export function HeaderBar({
               className="min-h-[40px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 active:scale-[0.98] text-white text-sm font-semibold flex items-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
             >
               <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Laporan Baru</span>
+              <span>New Report</span>
             </button>
           )}
         </div>

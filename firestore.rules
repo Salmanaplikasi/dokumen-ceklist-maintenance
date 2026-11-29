@@ -62,7 +62,7 @@ service cloud.firestore {
       && data.org is string && data.org.size() >= 1 && data.org.size() <= 200
       && data.site is string && data.site.size() <= 64
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 250
-      && data.date is string && data.date.size() >= 1 && data.date.size() <= 32
+      && data.date is string && data.date.size() >= 1 && data.date.size() <= 80
       && data.wmOn is bool
       && data.wmLoc is string && data.wmLoc.size() <= 200
       && data.wmGps is string && data.wmGps.size() <= 160

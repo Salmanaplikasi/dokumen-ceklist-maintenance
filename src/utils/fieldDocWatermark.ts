@@ -1,8 +1,8 @@
 import type { CachedGpsPosition, FieldDocReport } from '../types/fielddoc.ts';
 import {
   FDOC_KEYS,
-  formatIndonesianDate,
-  formatIndonesianFullDay,
+  formatEnglishDate,
+  formatEnglishFullDay,
   nowTimeStr,
   todayIso,
   wrapCanvasLines,
@@ -34,7 +34,7 @@ export function saveLastKnownOnlinePos(
     acc,
     addr: addr || '',
     formatted,
-    savedAt: `${nowTimeStr()} (${formatIndonesianDate(todayIso())})`,
+    savedAt: `${nowTimeStr()} (${formatEnglishDate(todayIso())})`,
   };
   try {
     window.localStorage.setItem(FDOC_KEYS.lastOnlinePos, JSON.stringify(payload));
@@ -60,7 +60,7 @@ export function loadImg(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Gagal memuat gambar.'));
+    img.onerror = () => reject(new Error('Failed to load image.'));
     img.src = src;
   });
 }
@@ -78,8 +78,8 @@ export function drawConotaWatermark(
   const fSub = Math.max(11, Math.round(w * 0.019));
   const lineH = Math.round(fSub * 1.38);
 
-  const locName = (state.wmLoc || state.title || 'Lokasi Dokumentasi').trim();
-  const dateStr = `${formatIndonesianFullDay(state.date)}  •  ${nowTimeStr()}`;
+  const locName = (state.wmLoc || state.title || 'Documentation Location').trim();
+  const dateStr = `${formatEnglishFullDay(state.date || todayIso())}  •  ${nowTimeStr()}`;
 
   let gpsStr = (state.wmGps || '').trim();
   if (!gpsStr) {
@@ -170,7 +170,7 @@ export async function shrinkPhotoWithWatermark(
     canvas.width = W;
     canvas.height = H;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D tidak tersedia.');
+    if (!ctx) throw new Error('Canvas 2D is unavailable.');
 
     const scale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
     const dw = img.naturalWidth * scale;
@@ -250,7 +250,7 @@ export async function coverImageCanvas(
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D tidak tersedia.');
+  if (!ctx) throw new Error('Canvas 2D is unavailable.');
 
   const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
   const dw = img.naturalWidth * scale;
@@ -282,14 +282,14 @@ export async function fetchLiveGpsCoords(): Promise<GpsFetchResult> {
         ok: true,
         coordText: cached.formatted,
         source: 'cache',
-        message: 'Mode Offline: Menggunakan titik lokasi terakhir yang tersimpan.',
+        message: 'Offline Mode: Using the last saved location coordinates.',
       };
     }
     return {
       ok: false,
       coordText: '',
       source: 'none',
-      message: 'Perangkat sedang offline. Silakan isi lokasi secara manual.',
+      message: 'Device is offline. Please type the location manually.',
     };
   }
 
@@ -348,7 +348,7 @@ export async function fetchLiveGpsCoords(): Promise<GpsFetchResult> {
       ok: true,
       coordText,
       source: 'gps',
-      message: 'Koordinat GPS berhasil dikunci & disimpan!',
+      message: 'GPS coordinates locked and saved!',
     };
   } catch {
     try {
@@ -370,7 +370,7 @@ export async function fetchLiveGpsCoords(): Promise<GpsFetchResult> {
           ok: true,
           coordText,
           source: 'ip',
-          message: 'Lokasi berhasil diambil melalui jaringan (Mode Indoor/PC)!',
+          message: 'Location retrieved via network (Indoor/PC Mode)!',
         };
       }
     } catch {
@@ -387,7 +387,7 @@ export async function fetchLiveGpsCoords(): Promise<GpsFetchResult> {
         ok: true,
         coordText: cached.formatted,
         source: 'cache',
-        message: 'Mode Indoor: Menggunakan titik lokasi terakhir yang tersimpan.',
+        message: 'Indoor Mode: Using the last saved location coordinates.',
       };
     }
 
@@ -395,7 +395,7 @@ export async function fetchLiveGpsCoords(): Promise<GpsFetchResult> {
       ok: false,
       coordText: '',
       source: 'none',
-      message: 'Sinyal GPS terhalang ruangan. Anda dapat mengetik lokasi manual.',
+      message: 'GPS signal blocked indoors. You can type the location manually.',
     };
   }
 }

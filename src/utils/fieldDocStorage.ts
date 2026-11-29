@@ -15,7 +15,10 @@ import {
   type DocumentReference,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { DEFAULT_FIELDDOC_ORG } from '../data/fieldDocAssets.ts';
+import {
+  DEFAULT_FIELDDOC_ORG,
+  DEFAULT_FIELDDOC_ROLE,
+} from '../data/fieldDocAssets.ts';
 import type {
   CloudConnectionState,
   FieldDocReport,
@@ -27,6 +30,7 @@ import {
   createBlankSlot,
   generateFieldDocId,
   mergeLocalAndCloudReports,
+  normalizeLegacyFieldDocDefaults,
   sanitizeLocalReports,
   todayIso,
 } from './fieldDocLogic.ts';
@@ -148,9 +152,9 @@ async function upsertUserPrivateProfile(user: User): Promise<void> {
       doc(db, 'users', user.uid, 'private', 'profile'),
       {
         uid: user.uid,
-        displayName: (user.displayName || 'Teknisi Lapangan').slice(0, 120),
+        displayName: (user.displayName || DEFAULT_FIELDDOC_ROLE).slice(0, 120),
         email: (user.email || '').slice(0, 200),
-        roleLabel: 'Teknisi Lapangan',
+        roleLabel: DEFAULT_FIELDDOC_ROLE,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -166,7 +170,7 @@ async function writeReportAndSlotsToFirestore(
   existingOwnerUid?: string
 ): Promise<FieldDocReport> {
   const firestore = db;
-  if (!firestore) throw new Error('Firestore belum diinisialisasi.');
+  if (!firestore) throw new Error('Firestore has not been initialized.');
 
   // Pre-compress any legacy photo exceeding 420KB instead of dropping it
   const preparedSlots: FieldDocSlot[] = await Promise.all(
@@ -483,20 +487,20 @@ function mapCloudDocSnapToReport(
       ? cachedLocal.slots
       : Array.from({ length: slotCount }, createBlankSlot);
 
-  return {
+  return normalizeLegacyFieldDocDefaults({
     id,
     org:
       typeof data.org === 'string' && data.org.trim()
         ? data.org
         : DEFAULT_FIELDDOC_ORG,
     site: typeof data.site === 'string' ? data.site : '',
-    title: typeof data.title === 'string' ? data.title : 'Tanpa Judul',
+    title: typeof data.title === 'string' ? data.title : 'Untitled Report',
     date: typeof data.date === 'string' && data.date ? data.date : todayIso(),
     wmOn: data.wmOn === undefined ? true : Boolean(data.wmOn),
     wmLoc: typeof data.wmLoc === 'string' ? data.wmLoc : '',
     wmGps: typeof data.wmGps === 'string' ? data.wmGps : '',
-    author: typeof data.author === 'string' ? data.author : 'Teknisi',
-    email: typeof data.roleLabel === 'string' ? data.roleLabel : 'Teknisi Lapangan',
+    author: typeof data.author === 'string' ? data.author : 'Technician',
+    email: typeof data.roleLabel === 'string' ? data.roleLabel : DEFAULT_FIELDDOC_ROLE,
     updated: cloudUpdated,
     ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : undefined,
     visibility: data.visibility === 'private' ? 'private' : 'team',
@@ -507,7 +511,7 @@ function mapCloudDocSnapToReport(
         : slots.filter((s) => Boolean(s.img)).length,
     slots,
     syncStatus: 'synced',
-  };
+  });
 }
 
 async function hydrateStaleReportsInBackground(
@@ -586,7 +590,7 @@ export async function refreshTeamArchiveFromServer(): Promise<FieldDocReport[]> 
         !cloudIds.has(lid) &&
         !selfDeletedIds.has(lid)
       ) {
-        remoteDeleted.push({ id: lid, title: prevLocal.title || 'Tanpa Judul' });
+        remoteDeleted.push({ id: lid, title: prevLocal.title || 'Untitled Report' });
       }
     }
 
@@ -619,7 +623,7 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
   if (!firestore) {
     callbacks.onStatusChange({
       mode: 'local',
-      label: 'Penyimpanan Lokal',
+      label: 'Local Storage',
     });
     return;
   }
@@ -642,7 +646,7 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
   if (!navigator.onLine) {
     callbacks.onStatusChange({
       mode: 'disconnected',
-      label: 'Offline (Cadangan Lokal Tersimpan)',
+      label: 'Offline (Local Backup Saved)',
     });
     callbacks.onReportsMerged(getSanitizedLocalReports());
     return;
@@ -680,7 +684,7 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
               removedId,
               typeof rawTitle === 'string' && rawTitle.trim()
                 ? rawTitle
-                : fallbackTitle || 'Tanpa Judul'
+                : fallbackTitle || 'Untitled Report'
             );
           }
         }
@@ -719,7 +723,7 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
             !selfDeletedIds.has(lid) &&
             !remoteDeletedMap.has(lid)
           ) {
-            remoteDeletedMap.set(lid, prevLocal.title || 'Tanpa Judul');
+            remoteDeletedMap.set(lid, prevLocal.title || 'Untitled Report');
           }
         }
       }
@@ -735,7 +739,7 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
       const actorUid = resolveActorUid(user);
       callbacks.onStatusChange({
         mode: 'connected',
-        label: user?.displayName ? `Online Tim (${user.displayName})` : 'Online Tim Aktif',
+        label: user?.displayName ? `Team Online (${user.displayName})` : 'Team Online Active',
         room: 'team',
         userEmail: user?.email || undefined,
         uid: actorUid,
@@ -763,9 +767,9 @@ export function initOnlineFirebaseSync(callbacks: OnlineSyncCallbacks): void {
     (error) => {
       callbacks.onStatusChange({
         mode: 'disconnected',
-        label: 'Koneksi Cloud Terputus (Mode Lokal)',
+        label: 'Cloud Disconnected (Local Mode)',
       });
-      callbacks.onError?.('Tidak dapat memuat Arsip Online. Menampilkan arsip lokal.');
+      callbacks.onError?.('Unable to load Online Archive. Showing local archive.');
       try {
         handleFirestoreError(error, OperationType.LIST, REPORTS_COLLECTION);
       } catch {

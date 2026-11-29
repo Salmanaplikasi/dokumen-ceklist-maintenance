@@ -1,9 +1,14 @@
 import {
+  DEFAULT_FIELDDOC_LOC,
   DEFAULT_FIELDDOC_ORG,
+  DEFAULT_FIELDDOC_ROLE,
   FIELDDOC_DAYS,
   FIELDDOC_MONTHS,
   FIELDDOC_RAW_ASSETS,
   FIELDDOC_SYSTEMS,
+  LEGACY_DEFAULT_FIELDDOC_LOC,
+  LEGACY_DEFAULT_FIELDDOC_ORG,
+  LEGACY_DEFAULT_FIELDDOC_ROLE,
 } from '../data/fieldDocAssets.ts';
 import type {
   FieldDocAssetItem,
@@ -35,21 +40,67 @@ export function todayIso(): string {
   );
 }
 
-export function formatIndonesianDate(isoDate: string): string {
-  if (!isoDate) return '';
-  const parts = isoDate.split('-').map(Number);
-  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return isoDate;
+const STRICT_ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseStrictIsoDate(isoDate: string): [number, number, number] | null {
+  const trimmed = (isoDate || '').trim();
+  if (!STRICT_ISO_DATE_RE.test(trimmed)) return null;
+  const parts = trimmed.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
   const [y, m, d] = parts;
-  return `${d} ${FIELDDOC_MONTHS[m - 1] ?? ''} ${y}`;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dtObj = new Date(y, m - 1, d);
+  if (
+    dtObj.getFullYear() !== y ||
+    dtObj.getMonth() !== m - 1 ||
+    dtObj.getDate() !== d
+  ) {
+    return null;
+  }
+  return [y, m, d];
 }
 
-export function formatIndonesianFullDay(isoDate: string): string {
-  if (!isoDate) return '';
-  const parts = isoDate.split('-').map(Number);
-  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return isoDate;
-  const [y, m, d] = parts;
+export function formatEnglishDate(dateStr: string): string {
+  const trimmed = (dateStr || '').trim();
+  if (!trimmed) return '';
+  const parsed = parseStrictIsoDate(trimmed);
+  if (!parsed) return trimmed;
+  const [y, m, d] = parsed;
+  return `${FIELDDOC_MONTHS[m - 1] ?? ''} ${d}, ${y}`;
+}
+
+export function formatEnglishFullDay(dateStr: string): string {
+  const trimmed = (dateStr || '').trim();
+  if (!trimmed) return '';
+  const parsed = parseStrictIsoDate(trimmed);
+  if (!parsed) return trimmed;
+  const [y, m, d] = parsed;
   const dtObj = new Date(y, m - 1, d);
-  return `${FIELDDOC_DAYS[dtObj.getDay()] ?? ''}, ${d} ${FIELDDOC_MONTHS[m - 1] ?? ''} ${y}`;
+  return `${FIELDDOC_DAYS[dtObj.getDay()] ?? ''}, ${FIELDDOC_MONTHS[m - 1] ?? ''} ${d}, ${y}`;
+}
+
+export const formatIndonesianDate = formatEnglishDate;
+export const formatIndonesianFullDay = formatEnglishFullDay;
+
+export function normalizeLegacyFieldDocDefaults(report: FieldDocReport): FieldDocReport {
+  const rawOrg = (report.org || '').trim();
+  const rawLoc = (report.wmLoc || '').trim();
+  const rawRole = (report.email || '').trim();
+  return {
+    ...report,
+    org:
+      !rawOrg || rawOrg === LEGACY_DEFAULT_FIELDDOC_ORG
+        ? DEFAULT_FIELDDOC_ORG
+        : report.org,
+    wmLoc:
+      rawLoc === LEGACY_DEFAULT_FIELDDOC_LOC
+        ? DEFAULT_FIELDDOC_LOC
+        : report.wmLoc,
+    email:
+      !rawRole || rawRole === LEGACY_DEFAULT_FIELDDOC_ROLE
+        ? DEFAULT_FIELDDOC_ROLE
+        : report.email,
+  };
 }
 
 export function nowTimeStr(now: Date = new Date()): string {
@@ -58,8 +109,7 @@ export function nowTimeStr(now: Date = new Date()): string {
     ':' +
     String(now.getMinutes()).padStart(2, '0') +
     ':' +
-    String(now.getSeconds()).padStart(2, '0') +
-    ' WIB'
+    String(now.getSeconds()).padStart(2, '0')
   );
 }
 
@@ -70,7 +120,7 @@ export function buildItemsList(sitePrefix: string): FieldDocAssetItem[] {
   const systemItems: FieldDocAssetItem[] = FIELDDOC_SYSTEMS.map((s) => ({
     t: s,
     n: s,
-    k: 'Seluruh sistem',
+    k: 'All systems',
     r: '',
     l: s.toLowerCase(),
   }));
@@ -125,18 +175,34 @@ export function createFreshFieldDocReport(opts?: {
   title?: string;
   date?: string;
 }): FieldDocReport {
+  const rawOrg = (opts?.org ?? DEFAULT_FIELDDOC_ORG).trim();
+  const org =
+    !rawOrg || rawOrg === LEGACY_DEFAULT_FIELDDOC_ORG
+      ? DEFAULT_FIELDDOC_ORG
+      : rawOrg;
+  const rawLoc = (opts?.wmLoc ?? DEFAULT_FIELDDOC_LOC).trim();
+  const wmLoc =
+    !rawLoc || rawLoc === LEGACY_DEFAULT_FIELDDOC_LOC
+      ? DEFAULT_FIELDDOC_LOC
+      : rawLoc;
+  const rawRole = (opts?.email ?? DEFAULT_FIELDDOC_ROLE).trim();
+  const email =
+    !rawRole || rawRole === LEGACY_DEFAULT_FIELDDOC_ROLE
+      ? DEFAULT_FIELDDOC_ROLE
+      : rawRole;
+
   return {
     id: null,
-    org: (opts?.org ?? DEFAULT_FIELDDOC_ORG).trim() || DEFAULT_FIELDDOC_ORG,
+    org,
     site: opts?.site ?? '',
     title: opts?.title ?? '',
     date: opts?.date ?? todayIso(),
     wmOn: true,
-    wmLoc: opts?.wmLoc || 'Area Fasilitas Utama',
+    wmLoc,
     wmGps: opts?.wmGps || '',
     slots: Array.from({ length: 3 }, createBlankSlot),
     author: opts?.author || 'M. Salman. A',
-    email: opts?.email || 'Teknisi Lapangan',
+    email,
   };
 }
 
@@ -150,9 +216,16 @@ export function sanitizeFieldDocFilename(
       .replace(/[^\w\- ]+/g, '')
       .trim()
       .replace(/\s+/g, '_')
-      .slice(0, 40) || 'Teknis';
-  const safeDate = date || todayIso();
-  return `Laporan_Dokumentasi_${safeTitle}_${safeDate}.${ext}`;
+      .slice(0, 40) || 'Technical';
+  const rawDate = (date || todayIso()).trim();
+  const safeDate =
+    rawDate
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .replace(/\s+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || todayIso();
+  return `Documentation_Report_${safeTitle}_${safeDate}.${ext}`;
 }
 
 export function sanitizeLocalReports(rawJson: string | null): {
@@ -204,16 +277,29 @@ export function sanitizeLocalReports(rawJson: string | null): {
 
     reports.push({
       id: item.id as string,
-      org: typeof item.org === 'string' && item.org.trim() ? item.org : DEFAULT_FIELDDOC_ORG,
+      org:
+        typeof item.org === 'string' &&
+        item.org.trim() &&
+        item.org.trim() !== LEGACY_DEFAULT_FIELDDOC_ORG
+          ? item.org
+          : DEFAULT_FIELDDOC_ORG,
       site: typeof item.site === 'string' ? item.site : '',
       title: typeof item.title === 'string' ? item.title : '',
-      date: typeof item.date === 'string' && item.date ? item.date : todayIso(),
+      date: typeof item.date === 'string' && item.date.trim() ? item.date : todayIso(),
       wmOn: item.wmOn === undefined ? true : Boolean(item.wmOn),
-      wmLoc: typeof item.wmLoc === 'string' ? item.wmLoc : 'Area Fasilitas Utama',
+      wmLoc:
+        typeof item.wmLoc === 'string' &&
+        item.wmLoc.trim() !== LEGACY_DEFAULT_FIELDDOC_LOC
+          ? item.wmLoc
+          : DEFAULT_FIELDDOC_LOC,
       wmGps: typeof item.wmGps === 'string' ? item.wmGps : '',
       slots: slots.length > 0 ? slots : Array.from({ length: 3 }, createBlankSlot),
       author: typeof item.author === 'string' ? item.author : 'M. Salman. A',
-      email: typeof item.email === 'string' ? item.email : 'Teknisi Lapangan',
+      email:
+        typeof item.email === 'string' &&
+        item.email.trim() !== LEGACY_DEFAULT_FIELDDOC_ROLE
+          ? item.email
+          : DEFAULT_FIELDDOC_ROLE,
       updated: typeof item.updated === 'number' ? item.updated : 0,
       ownerUid: typeof item.ownerUid === 'string' ? item.ownerUid : undefined,
       visibility: item.visibility === 'private' ? 'private' : 'team',
@@ -238,7 +324,7 @@ export function filterArchiveReports(
       x.org || '',
       x.title || '',
       x.date || '',
-      formatIndonesianDate(x.date),
+      formatEnglishDate(x.date),
       x.author || '',
       x.email || '',
       x.wmLoc || '',
@@ -471,22 +557,31 @@ export function clampFieldDocReportForCloud(
 
   const filledCount = clampedSlots.filter((s) => Boolean(s.img)).length;
 
+  const normalized = normalizeLegacyFieldDocDefaults(report);
+
   return {
     id: safeId,
     ownerUid: rawOwner,
-    visibility: report.visibility === 'private' ? 'private' : 'team',
-    org: (report.org || DEFAULT_FIELDDOC_ORG).trim().slice(0, 200) || DEFAULT_FIELDDOC_ORG,
-    site: String(report.site || '').slice(0, 64),
-    title: (report.title || 'Laporan Dokumentasi Pekerjaan').trim().slice(0, 250) || 'Laporan Dokumentasi Pekerjaan',
-    date: (report.date || todayIso()).slice(0, 32),
-    wmOn: Boolean(report.wmOn),
-    wmLoc: String(report.wmLoc || '').slice(0, 200),
-    wmGps: String(report.wmGps || '').slice(0, 160),
-    author: (report.author || 'Teknisi Lapangan').trim().slice(0, 120) || 'Teknisi Lapangan',
-    roleLabel: String(report.email || 'Teknisi Lapangan').slice(0, 120),
+    visibility: normalized.visibility === 'private' ? 'private' : 'team',
+    org: (normalized.org || DEFAULT_FIELDDOC_ORG).trim().slice(0, 200) || DEFAULT_FIELDDOC_ORG,
+    site: String(normalized.site || '').slice(0, 64),
+    title:
+      (normalized.title || 'Work Documentation Report').trim().slice(0, 250) ||
+      'Work Documentation Report',
+    date: (normalized.date || todayIso()).trim().slice(0, 80) || todayIso(),
+    wmOn: Boolean(normalized.wmOn),
+    wmLoc: String(normalized.wmLoc || '').slice(0, 200),
+    wmGps: String(normalized.wmGps || '').slice(0, 160),
+    author:
+      (normalized.author || DEFAULT_FIELDDOC_ROLE).trim().slice(0, 120) ||
+      DEFAULT_FIELDDOC_ROLE,
+    roleLabel: String(normalized.email || DEFAULT_FIELDDOC_ROLE).slice(0, 120),
     slotCount: clampedSlots.length,
     filledCount,
-    clientUpdatedMs: typeof report.updated === 'number' && report.updated >= 0 ? report.updated : Date.now(),
+    clientUpdatedMs:
+      typeof normalized.updated === 'number' && normalized.updated >= 0
+        ? normalized.updated
+        : Date.now(),
     slots: clampedSlots,
   };
 }

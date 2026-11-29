@@ -21,41 +21,40 @@ export function PWAInstallButton() {
         ) : (
           <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         )}
-        <span>Pasang Aplikasi</span>
+        <span>Install App</span>
       </button>
 
       {showIOSGuide && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Panduan pemasangan di iOS"
+          aria-label="iOS install guide"
           className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-extrabold text-slate-900">
-                Pasang ke Layar Utama (iOS)
+                Add to Home Screen (iOS)
               </h3>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                aria-label="Tutup panduan"
+                aria-label="Close guide"
                 className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Ketuk ikon <strong>Bagikan (Share)</strong> di bilah Safari lalu pilih{' '}
-              <strong>Tambah ke Layar Utama (Add to Home Screen)</strong> agar aplikasi
-              dapat dibuka langsung meski sedang offline.
+              Tap the <strong>Share</strong> icon in Safari, then choose{' '}
+              <strong>Add to Home Screen</strong> so the app opens directly even when offline.
             </p>
             <button
               type="button"
               onClick={() => setShowIOSGuide(false)}
               className="w-full min-h-[42px] rounded-xl bg-[#0F2942] text-white text-sm font-bold cursor-pointer"
             >
-              Mengerti
+              Got It
             </button>
           </div>
         </div>
@@ -81,7 +80,7 @@ export function OfflineIndicator({ isOnline, offlineReady }: OfflineIndicatorPro
       >
         <WifiOff className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
         <span>
-          Mode Offline Aktif — Checklist, kamera/watermark, arsip lokal, dan ekspor Excel/Word/PDF tetap berfungsi penuh di perangkat Anda.
+          Offline Mode Active — Checklists, camera/watermark, local archive, and Excel/Word/PDF exports remain fully functional on your device.
         </span>
       </div>
     );
